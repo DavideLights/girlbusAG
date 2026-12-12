@@ -1,0 +1,57 @@
+﻿GIRLBUS • NEON STOP
+Linea 01 R8  /  Centro Neon
+
+Estrai lo ZIP e apri girlbus-linea01-r8.exe su Windows a 64 bit.
+
+Mappa delle linee
+-----------------
+Apri MAPPA DELLE LINEE nella home. Passa il mouse su una fermata
+per vedere il biglietto e clicca per far viaggiare il bus.
+Puoi usare anche A/D, frecce, rotella o croce direzionale.
+Premi Esc per tornare alla home. Con Effetti ridotti il cambio è immediato.
+La Linea 01 è giocabile. Le altre due fermate sono anteprime illustrate.
+
+La tua prima corsa
+------------------
+Se è la tua prima volta, scegli IMPARA A GIOCARE e PROVA SUL CAMPO.
+Segui i cinque passaggi. Se manchi il bersaglio, riprova subito.
+Dopo il primo imbarco vai al distributore indicato e premi E.
+Compra l’espresso, chiudi con Esc e premi Invio per partire.
+
+Per entrare direttamente in partita, scegli GIOCA. Muoviti con WASD e premi 1 per la fermata Emo.
+Clicca sulla ragazza con le cuffie viola, poco a destra di Alfredo.
+Resta nel cerchio. Clicca quando la linea passa sul verde.
+Per la combo e la griglia UNI clicca sopra, sotto, a destra o a sinistra
+di Alfredo. Vale tutto il settore, anche lontano dalle frecce.
+La freccia dorata indica il prossimo passo, quella turchese la tua direzione.
+Puoi usare anche la tastiera. Un errore colora di corallo il passo da ripetere.
+Se esci dal cerchio, segui la freccia di rientro prima che scada il tempo.
+Un puntino rosso sul bordo del pannello avvisa di un colpo in arrivo.
+Fai salire le passeggere per guadagnare esperienza e affrontare i quattro boss.
+
+Per togliere uno scudo a un boss includilo nella fermata e completa
+la sequenza. Leggi il consiglio accanto al ritratto di ciascun boss.
+
+Comandi iniziali
+----------------
+WASD                   Muoviti
+1, 2, 3, 4 o rotella   Cambia fermata
+Clic sinistro          Lancia, gioca e completa le sequenze
+Clic destro o Spazio   Scatta
+Shift o Q              Rallenta il tempo con Chronos
+R                      Richiama la fermata
+E                      Interagisci
+Esc o P                Pausa e mappa
+
+In pausa usa sinistra e destra per alternare mappa e statistiche.
+Vedi un punto interrogativo sulla mappa? Avvicinati e ascolta.
+
+Per una partita più tranquilla prova la velocità all'85% o al 70%
+in OPZIONI. Il pannello appare vicino ad Alfredo. Ogni spunta indica
+un passaggio riuscito. In Pannello azioni puoi anche scegliere un lato.
+Puoi cambiare i tasti nel menu COMANDI.
+
+In SFIDE & SKIN passa sulle sfide per vedere i premi in anteprima.
+I costumi diventano selezionabili dopo lo sblocco.
+
+Buona corsa!

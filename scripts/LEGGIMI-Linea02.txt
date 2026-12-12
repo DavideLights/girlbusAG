@@ -1,0 +1,110 @@
+GIRLBUS • NEON STOP
+Linea 02 R3  /  Università + Centro Neon
+
+Su Windows a 64 bit estrai lo ZIP e apri girlbus-linea02-r3.exe.
+
+Home, mappa e tutorial
+-----------------------
+Sposta la selezione con le frecce o la croce. Invio o A confermano.
+Il riquadro a sinistra mostra la destinazione di GIOCA.
+MAPPA apre la cartina. Clicca su una fermata o usa A/D e le frecce.
+Passare col mouse mostra solo l'anteprima. HOME o Esc conserva
+l'ultima linea giocabile scelta anche dopo il riavvio. La Spiaggia è un'anteprima.
+GIOCA parte subito. PROVA [P] o Y avvia l'allenamento della linea.
+
+TUTORIAL spiega la linea scelta. I due pulsanti in alto, P o Y cambiano
+la guida. Apri MINIGIOCHI e clicca su un personaggio o premi 1-4.
+A Centro Neon inizi l'allenamento con il suo ritratto già selezionato.
+All'Università inizi subito il suo minigioco. Da una partita in pausa
+il tutorial è consultabile senza sostituire la corsa.
+
+Università
+----------
+In Prove libere scegli una scheda con il mouse, i tasti 1-4 o la croce
+direzionale e A. Esc o Start interrompe il tentativo. Dalla sala torna
+alla mappa o al tutorial da cui sei partito. I record di pratica vengono salvati.
+
+In partita scegli una fermata con 1-4 o RB e clicca su un bersaglio.
+Con il controller mira con lo stick destro e lancia con RT.
+Entra nel cerchio. L'azione si ferma mentre giochi la prova.
+Abbinare il personaggio alla fermata dà un vantaggio e recuperi
+un cuore all'imbarco. Il minimo è 60%, con l'Esaminatrice è 75%.
+Con intesa e almeno 90% ottieni il pass diretto. Entro 8 s abbina
+un ritratto diverso e la navetta arriva senza prova. Esclusi i boss.
+
+1  Musicista  /  Concerto lampo
+   Clicca sulla corsia quando la nota tocca la linea luminosa.
+   Da sinistra a destra usa anche le frecce ← ↓ ↑ → o X A Y B.
+2  Pallavolista  /  Tre tocchi
+   Clicca o premi A quando la palla entra nel cerchio per ricevere,
+   alzare e schiacciare. Conta il primo tentativo per tocco.
+3  Professoressa  /  Bella copia
+   Parti dal cerchietto e trascina lungo le lettere. Puoi alzare
+   la penna, anche per il puntino della i. I tratti fuori guida
+   abbassano il voto. Per A++ serve almeno il 98%.
+4  Bidello  /  Una passata e via!
+   Premi per spruzzare. Tieni premuto e passa sulle macchie.
+   Due ampie passate, una per fila, liberano il vetro.
+
+Penna e panno funzionano anche con WASD + I oppure stick sinistro + A.
+Supera la prova per far arrivare il bus dai portali. Le aree rosse
+valgono di più e attirano la vigilanza. Supera quattro boss per vincere.
+
+Centro Neon
+-----------
+Seleziona Centro Neon sulla mappa.
+Se è la tua prima volta, scegli TUTORIAL e PROVA SUL CAMPO.
+Segui i cinque passaggi. Se manchi il bersaglio, riprova subito.
+Dopo il primo imbarco vai al distributore indicato e premi E.
+Compra l’espresso, chiudi con Esc e premi Invio per partire.
+
+Per entrare direttamente in partita, scegli GIOCA. Muoviti con WASD e premi 1 per la fermata Emo.
+Clicca sulla ragazza con le cuffie viola, poco a destra di Alfredo.
+Resta nel cerchio. Clicca quando la linea passa sul verde.
+Per la combo e la griglia UNI clicca sopra, sotto, a destra o a sinistra
+di Alfredo. Vale tutto il settore, anche lontano dalle frecce.
+La freccia dorata indica il prossimo passo, quella turchese la tua direzione.
+Puoi usare anche la tastiera. Un errore colora di corallo il passo da ripetere.
+Se esci dal cerchio, segui la freccia di rientro prima che scada il tempo.
+Un puntino rosso sul bordo del pannello avvisa di un colpo in arrivo.
+Fai salire le passeggere per guadagnare esperienza e affrontare i quattro boss.
+
+Per togliere uno scudo a un boss includilo nella fermata e completa
+la sequenza. Leggi il consiglio accanto al ritratto di ciascun boss.
+
+Comandi iniziali
+----------------
+WASD                   Muoviti
+1, 2, 3, 4 o rotella   Cambia fermata
+Clic sinistro          Lancia, gioca e completa le sequenze
+Clic destro o Spazio   Scatta
+Shift o Q              Rallenta il tempo con Chronos
+R                      Richiama la fermata
+E                      Interagisci
+Esc o P                Pausa e mappa
+
+In pausa usa sinistra e destra per alternare mappa e statistiche.
+Vedi un punto interrogativo sulla mappa? Avvicinati e ascolta.
+
+Per una partita più tranquilla prova la velocità all'85% o al 70%
+in OPZIONI. Il pannello appare vicino ad Alfredo. Ogni spunta indica
+un passaggio riuscito. In Pannello azioni puoi anche scegliere un lato.
+Puoi cambiare i tasti nel menu COMANDI.
+
+In SFIDE & SKIN passa sulle sfide per vedere i premi in anteprima.
+I costumi diventano selezionabili dopo lo sblocco.
+
+Record e segreti
+----------------
+Le parentesi luminose indicano chi salirà. Cuore per intesa, stella
+per il rischio di aumentare la ricerca. Il totale include il boss.
+La cartina conserva punteggio, serie migliore, vittorie e segreti.
+Bronzo con i primi punti, argento con una vittoria, oro con vittoria
+e raccolta completa. I due obiettivi possono essere in corse diverse.
+Trova in una corsa quattro gatti per il titolo Gattaro Neon o quattro
+timbri per Con lode. In pausa trovi la mappa. Scegli il titolo in Sfide.
+In corsa e nelle prove libere i record del campus sono separati.
+La prima vittoria in città richiede la Mamma, al campus la Rettrice.
+Nelle rivincite il finale può cambiare. Il record storico resta in home.
+
+Buona corsa!

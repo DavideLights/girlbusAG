@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+
 	"image"
 	"image/color"
 	"math"
@@ -54,45 +55,53 @@ type renderItem struct {
 // Renderer draws the stratified Pop-Urban district, Y-sorted entities, Golden-Hour shadows,
 // dynamic additive lighting, ambient particles, contextual aim reticle, and intuitive Arcade HUD.
 type Renderer struct {
-	sprites              *assets.SpriteBank
-	aimX                 float32
-	aimY                 float32
-	mouseScreenX         float32
-	mouseScreenY         float32
-	mouseHoverDir        int
-	tick                 float32
-	textCache            map[string]*ebiten.Image
-	lightTex             *ebiten.Image
-	whitePixel           *ebiten.Image
-	particles            [numAmbientParticles]ambientParticle
-	fxParticles          [maxFXParticles]fxParticle
-	fxParticleCount      int
-	fxFlashes            [maxFXFlashes]fxLightFlash
-	fxFlashCount         int
-	fxRain               [numNeonRain]fxRainDrop
-	fxRainInit           bool
-	rainIntensity        float32
-	damageFlashTimer     float32
-	footstepTimer        float32
-	busEmitTimer         float32
-	bossEmberTimer       float32
-	fxRandState          uint32
-	lightOp              ebiten.DrawImageOptions
-	fxOp                 ebiten.DrawImageOptions
-	drawables            []renderItem
-	playerSkin           int
-	busSkin              int
-	dirInputMode         int
-	screenShakeEnabled   bool
-	showFPS              bool
-	playingActive        bool
-	lastCamX, lastCamY   float32
-	activeChallengeToast string
-	toastTimer           float32
-	relicToastKind       game.RelicKind
-	relicToastName       string
-	relicToastDesc       string
-	relicToastTimer      float32
+	hall, grime                *ebiten.Image
+	dirtPixels                 []byte
+	stallSprites               [4]*ebiten.Image
+	trees                      [2]*ebiten.Image
+	paving                     *ebiten.Image
+	Keys                       [10]string
+	Calm, HitMarker, PadActive bool
+	sprites                    *assets.SpriteBank
+	aimX                       float32
+	aimY                       float32
+	mouseScreenX               float32
+	mouseScreenY               float32
+	mouseHoverDir              int
+	tick                       float32
+	textCache                  map[string]*ebiten.Image
+	lightTex                   *ebiten.Image
+	whitePixel                 *ebiten.Image
+	particles                  [numAmbientParticles]ambientParticle
+	fxParticles                [maxFXParticles]fxParticle
+	fxParticleCount            int
+	fxFlashes                  [maxFXFlashes]fxLightFlash
+	fxFlashCount               int
+	fxRain                     [numNeonRain]fxRainDrop
+	fxRainInit                 bool
+	rainIntensity              float32
+	damageFlashTimer           float32
+	footstepTimer              float32
+	busEmitTimer               float32
+	bossEmberTimer             float32
+	fxRandState                uint32
+	lightOp                    ebiten.DrawImageOptions
+	fxOp                       ebiten.DrawImageOptions
+	drawables                  []renderItem
+	playerSkin                 int
+	busSkin                    int
+	aboveStopID                int
+	sidePanel, panelLeft       bool
+	screenShakeEnabled         bool
+	showFPS                    bool
+	playingActive              bool
+	lastCamX, lastCamY         float32
+	activeChallengeToast       string
+	toastTimer                 float32
+	relicToastKind             game.RelicKind
+	relicToastName             string
+	relicToastDesc             string
+	relicToastTimer            float32
 }
 
 // NewRenderer constructs a Renderer backed by the embedded SpriteBank.
@@ -148,12 +157,15 @@ func (r *Renderer) SetVisualPrefs(playerSkin, busSkin int, screenShake, showFPS 
 	r.showFPS = showFPS
 }
 
-// SetDirInputMode sets whether directional mouse actions use the locked box pad (0) or around-stop compass (1).
-func (r *Renderer) SetDirInputMode(mode int) {
-	r.dirInputMode = mode
+// SetActionPanel only affects layout. Directional input stays relative to Alfredo.
+func (r *Renderer) SetActionPanel(side, left bool) {
+	r.sidePanel, r.panelLeft = side, left
 }
 
-// ShowChallengeToast triggers a temporary top-center challenge unlock banner.
+// ResetNotices drops pending run-specific messages on a fresh start.
+func (r *Renderer) ResetNotices() { r.toastTimer, r.relicToastTimer = 0, 0 }
+
+// ShowChallengeToast triggers a temporary challenge unlock banner.
 func (r *Renderer) ShowChallengeToast(title string) {
 	r.activeChallengeToast = title
 	r.toastTimer = 3.6
@@ -169,12 +181,18 @@ func (r *Renderer) ShowRelicToast(rk game.RelicKind) {
 }
 
 // AdvanceVisuals runs ambient animation and notification timers at the update rate.
-func (r *Renderer) AdvanceVisuals(dt float32) {
+func (r *Renderer) AdvanceVisuals(dt float32, w *game.World) {
 	r.tick += dt
 	r.updateAmbientParticles(dt)
 	r.updateFX(dt)
-	r.toastTimer = max(0, r.toastTimer-dt)
-	r.relicToastTimer = max(0, r.relicToastTimer-dt)
+	if w == nil || !notificationsVisible(w) {
+		return
+	}
+	if r.toastTimer > 0 {
+		r.toastTimer = max(0, r.toastTimer-dt)
+	} else {
+		r.relicToastTimer = max(0, r.relicToastTimer-dt)
+	}
 }
 
 // archetypeColor returns the signature neon color for a BusStop / Girl archetype.
@@ -207,7 +225,7 @@ func (r *Renderer) DrawWorldScene(screen *ebiten.Image, w *game.World, showHUD b
 		shakeY = float32(math.Cos(float64(r.tick*91.0))) * w.ScreenShake
 	}
 	camX := clampF(w.CameraX, 0, game.ArenaWidth-game.ScreenWidth) + shakeX
-	camY := clampF(w.CameraY, 0, game.ArenaHeight-game.ScreenHeight) + shakeY
+	camY := clampF(w.CameraY, game.CameraTop, game.CameraBottom) + shakeY
 	r.lastCamX = camX
 	r.lastCamY = camY
 
@@ -218,8 +236,12 @@ func (r *Renderer) DrawWorldScene(screen *ebiten.Image, w *game.World, showHUD b
 	r.drawArenaTiles(screen, w, camX, camY)
 
 	// Layer 0.5: Architectural Golden-Hour Drop Shadows
-	r.drawGroundShadows(screen, w, camX, camY)
-	r.drawDistrictLighting(screen, w, camX, camY)
+	if !w.IsCampus() {
+		r.drawGroundShadows(screen, w, camX, camY)
+		r.drawEvening(screen, w, camX, camY)
+		r.drawGarlands(screen, w, camX, camY)
+		r.drawDistrictLighting(screen, w, camX, camY)
+	}
 
 	// Lay markings and movement effects on the ground before sorting the world props.
 	r.drawExpressLanes(screen, w, camX, camY)
@@ -227,18 +249,28 @@ func (r *Renderer) DrawWorldScene(screen *ebiten.Image, w *game.World, showHUD b
 	r.drawWaveRings(screen, w, camX, camY)
 	r.drawStopCirclesAndTethers(screen, w, camX, camY)
 	r.drawPoliceHazards(screen, w, camX, camY)
-	r.drawAmbientParticles(screen, camX, camY)
+	if !w.IsCampus() {
+		r.drawAmbientParticles(screen, camX, camY)
+	}
 	r.drawFXParticlesGround(screen, camX, camY)
 
+	r.drawCats(screen, w, camX, camY)
+	if w.IsCampus() {
+		r.campusLife(screen, w, camX, camY)
+	}
 	r.drawYSortedWorld(screen, w, camX, camY)
 	r.drawBlackoutOverlay(screen, w, camX, camY)
 	r.drawLightingPass(screen, w, camX, camY)
-	r.drawFXParticlesAdditive(screen, camX, camY)
-	r.drawNeonRain(screen, camX, camY)
+	if !r.Calm {
+		r.drawFXParticlesAdditive(screen, camX, camY)
+	}
+	if !r.Calm && !w.IsCampus() {
+		r.drawNeonRain(screen, camX, camY)
+	}
 	r.drawBuses(screen, w, camX, camY)
 	r.drawHeliSpotlight(screen, w, camX, camY)
 
-	if r.playingActive && !w.PendingLevelUp && !w.ShopMenu.Active && !w.SlotModal.Active {
+	if r.playingActive && !w.Lab && w.Trial == nil && !w.PendingLevelUp && !w.ShopMenu.Active && !w.SlotModal.Active {
 		r.drawAimAndRange(screen, w, camX, camY)
 	}
 
@@ -246,8 +278,14 @@ func (r *Renderer) DrawWorldScene(screen *ebiten.Image, w *game.World, showHUD b
 	r.drawTelegraphs(screen, w, camX, camY)
 	r.drawBullets(screen, w, camX, camY)
 	r.drawPlayerHealthBar(screen, w, camX, camY)
+	if r.HitMarker && r.playingActive {
+		x, y := w.Player.X-camX, w.Player.Y-camY
+		vector.StrokeCircle(screen, x, y, game.PlayerHitboxRadius, 3, runInk, false)
+		vector.StrokeCircle(screen, x, y, game.PlayerHitboxRadius, 1, runCream, false)
+		vector.DrawFilledCircle(screen, x, y, 2, runTeal, false)
+	}
 
-	if r.playingActive {
+	if r.playingActive && w.Trial == nil && !w.Lab {
 		r.drawPopups(screen, w, camX, camY)
 		r.drawOffscreenIndicators(screen, w, camX, camY)
 	}
@@ -262,209 +300,26 @@ func (r *Renderer) DrawWorldScene(screen *ebiten.Image, w *game.World, showHUD b
 }
 
 func (r *Renderer) drawArenaTiles(screen *ebiten.Image, w *game.World, camX, camY float32) {
-	tileAsphalt := r.sprites.Get(assets.SpriteTileAsphalt)
-	tileWetAsphalt := r.sprites.Get(assets.SpriteTileWetAsphalt)
-	tileSidewalk := r.sprites.Get(assets.SpriteTileSidewalk)
-	tileCross := r.sprites.Get(assets.SpriteTileCrosswalk)
-	tileGrass := r.sprites.Get(assets.SpriteTileGrassPark)
-	tileParkPath := r.sprites.Get(assets.SpriteTileParkPath)
-	tileCobble := r.sprites.Get(assets.SpriteTileCobblePlaza)
-	tilePlazaMosaic := r.sprites.Get(assets.SpriteTilePlazaMosaic)
-	tileBikeLane := r.sprites.Get(assets.SpriteTileBikeLane)
-	tileBoardwalk := r.sprites.Get(assets.SpriteTileBoardwalk)
-	tileCanalEdge := r.sprites.Get(assets.SpriteTileCanalEdge)
-	tileWater := r.sprites.Get(assets.SpriteTileCanalWater)
-
-	const tileSize = 32
-	startCol := int(math.Floor(float64(camX) / tileSize))
-	endCol := int(math.Ceil(float64(camX+game.ScreenWidth) / tileSize))
-	startRow := int(math.Floor(float64(camY) / tileSize))
-	endRow := int(math.Ceil(float64(camY+game.ScreenHeight) / tileSize))
-
-	if startCol < 0 {
-		startCol = 0
-	}
-	if startRow < 0 {
-		startRow = 0
-	}
-	maxCols := (game.ArenaWidth + tileSize - 1) / tileSize
-	maxRows := (game.ArenaHeight + tileSize - 1) / tileSize
-	if endCol > maxCols {
-		endCol = maxCols
-	}
-	if endRow > maxRows {
-		endRow = maxRows
-	}
-
-	op := &ebiten.DrawImageOptions{}
-
-	// 1. Base Grid Tiles (Sidewalks, Central Mosaic & Cobble Plaza, Dry/Wet Asphalt, Bike Lane, Crosswalks, Boardwalk, Canal)
-	for row := startRow; row < endRow; row++ {
-		for col := startCol; col < endCol; col++ {
-			wx := float32(col * tileSize)
-			wy := float32(row * tileSize)
-			sx := float64(wx - camX)
-			sy := float64(wy - camY)
-
-			img := tileAsphalt
-			isCentralPlazaCol := col >= 17 && col <= 22 // X = 544..736
-			isPlazaMosaicInner := col >= 18 && col <= 21 &&
-				((row >= 1 && row <= 4) || (row >= 9 && row <= 12) || (row >= 17 && row <= 18))
-			isAlleyCol := (col == 8 || col == 9 || col == 30 || col == 31) && wy < 144
-
-			switch {
-			case wy >= w.CanalY-8:
-				img = tileWater
-			case wy >= w.BoardwalkY:
-				img = tileBoardwalk
-			case isCentralPlazaCol:
-				img = tileCobble
-				if isPlazaMosaicInner {
-					img = tilePlazaMosaic
-				}
-				for _, cr := range w.CrosswalkRows {
-					if row == cr {
-						img = tileCross
-						break
-					}
-				}
-			case wy < 144 || wy >= 544:
-				img = tileSidewalk
-				if isAlleyCol {
-					img = tileCobble
-				}
-			default:
-				isCrossCol := false
-				for _, cc := range w.CrosswalkCols {
-					if col == cc {
-						isCrossCol = true
-						break
-					}
-				}
-				switch {
-				case isCrossCol:
-					img = tileCross
-				case row == 16:
-					// Dedicated Bike Lane transition strip (Y = 512..544) along south avenue curb
-					img = tileBikeLane
-				default:
-					// Blend glossy wet evening asphalt near central neon intersections, gutters, and subtle puddles
-					isWetBand := col >= 12 && col <= 27 && ((col+row)%2 == 0 || row == 5 || row == 15)
-					isGutterWet := (row == 5 || row == 15) && (col%3 != 1)
-					isPuddle := (col*7+row*13)%9 == 0
-					if isWetBand || isGutterWet || isPuddle {
-						img = tileWetAsphalt
-					}
-				}
-			}
-
-			op.GeoM.Reset()
-			op.ColorScale.Reset()
-			if img == tileCross {
-				op.ColorScale.Scale(0.79, 0.76, 0.79, 1)
-			}
-			op.GeoM.Translate(sx, sy)
-			screen.DrawImage(img, op)
+	if w.IsCampus() {
+		r.atrium(screen, camX, camY)
+	} else {
+		if r.paving == nil {
+			r.paving = ebiten.NewImageFromImage(paintNaviglio(w.Props))
+			r.drawDistrictInlays(r.paving, 0, -56)
 		}
-	}
-	op.ColorScale.Reset()
-
-	// 1.5 Seamless South Boardwalk (Y=624..656) & Stone Canal Embankment (Y=656..688) above Canal Water
-	bwY := w.BoardwalkY - camY
-	if bwY < game.ScreenHeight && bwY+tileSize > 0 {
-		for col := startCol; col < endCol; col++ {
-			sx := float64(float32(col*tileSize) - camX)
-			op.GeoM.Reset()
-			op.GeoM.Translate(sx, float64(bwY))
-			screen.DrawImage(tileBoardwalk, op)
-		}
-	}
-	canalEdgeY := w.CanalY - 24 - camY
-	if canalEdgeY < game.ScreenHeight && canalEdgeY+tileSize > 0 {
-		for col := startCol; col < endCol; col++ {
-			sx := float64(float32(col*tileSize) - camX)
-			op.GeoM.Reset()
-			op.GeoM.Translate(sx, float64(canalEdgeY))
-			screen.DrawImage(tileCanalEdge, op)
-		}
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Translate(-float64(camX), -float64(camY)-56)
+		screen.DrawImage(r.paving, op)
 	}
 
-	// 2. North & South Sidewalk Curbs (at Y=144 and Y=544)
-	northCurbY := float32(144) - camY
-	southCurbY := float32(544) - camY
-	// Break curbs gently across Central Cobblestone Plaza (544..736)
-	drawCurbSegment := func(y float32) {
-		vector.DrawFilledRect(screen, -camX, y-2, 544, 4, color.RGBA{226, 218, 198, 255}, false)
-		vector.DrawFilledRect(screen, -camX, y+2, 544, 1.5, color.RGBA{46, 36, 58, 130}, false)
-		vector.DrawFilledRect(screen, 736-camX, y-2, game.ArenaWidth-736, 4, color.RGBA{226, 218, 198, 255}, false)
-		vector.DrawFilledRect(screen, 736-camX, y+2, game.ArenaWidth-736, 1.5, color.RGBA{46, 36, 58, 130}, false)
+	// Do not leave a fragment of a street label sticking out of the action panel.
+	if w.FocusedStop() == nil || !r.playingActive {
+		r.aboveStopID = 0
 	}
-	drawCurbSegment(northCurbY)
-	drawCurbSegment(southCurbY)
-
-	// 3. Avenue Center Yellow Dashed Line (broken around Central Plaza 520..760)
-	centerY := float32(344) - camY
-	for x := 24; x < game.ArenaWidth-24; x += 48 {
-		if x >= 500 && x <= 760 {
-			continue
-		}
-		vector.DrawFilledRect(screen, float32(x)-camX, centerY-1.5, 24, 3, color.RGBA{255, 212, 64, 185}, false)
+	areas := r.actionAreas(w)
+	covered := func(x, y, width float32) bool {
+		return x < 2 || x+width > game.ScreenWidth-2 || y < w.StopSafeTopY() || y+16 > 307 || areas.overlaps(image.Rect(int(x), int(y), int(x+width), int(y)+16))
 	}
-
-	// Central Plaza decorative stone medallion
-	plazaCX, plazaCY := float32(640)-camX, float32(344)-camY
-	vector.StrokeCircle(screen, plazaCX, plazaCY, 42, 2.0, color.RGBA{228, 214, 194, 145}, true)
-	vector.StrokeCircle(screen, plazaCX, plazaCY, 24, 1.5, color.RGBA{0, 245, 212, 95}, true)
-
-	// 4. West & East Urban Pocket-Park Islands (Cobble Border + Lush Grass + Stepping-Stone Park Path)
-	for _, pk := range w.ParkIslands {
-		px, py := pk.X-camX, pk.Y-camY
-		if px+pk.W < -32 || px > game.ScreenWidth+32 || py+pk.H < -32 || py > game.ScreenHeight+32 {
-			continue
-		}
-		// Cobblestone perimeter border
-		cols := int(math.Ceil(float64(pk.W) / tileSize))
-		rows := int(math.Ceil(float64(pk.H) / tileSize))
-		for rIdx := 0; rIdx < rows; rIdx++ {
-			for cIdx := 0; cIdx < cols; cIdx++ {
-				tx := px + float32(cIdx*tileSize)
-				ty := py + float32(rIdx*tileSize)
-				op.GeoM.Reset()
-				op.GeoM.Translate(float64(tx), float64(ty))
-				screen.DrawImage(tileCobble, op)
-			}
-		}
-		// Lush grass interior inset by 16px with clean stepping-stone ParkPath walkway through the center
-		gx0, gy0 := pk.X+16, pk.Y+16
-		gw, gh := pk.W-32, pk.H-32
-		gCols := int(math.Ceil(float64(gw) / tileSize))
-		gRows := int(math.Ceil(float64(gh) / tileSize))
-		for rIdx := 0; rIdx < gRows; rIdx++ {
-			for cIdx := 0; cIdx < gCols; cIdx++ {
-				tx := gx0 + float32(cIdx*tileSize) - camX
-				ty := gy0 + float32(rIdx*tileSize) - camY
-				op.GeoM.Reset()
-				op.GeoM.Translate(float64(tx), float64(ty))
-				tileImg := tileGrass
-				// Central stepping-stone walkway across the park heart
-				if rIdx == 1 && (cIdx == 1 || cIdx == 2) {
-					tileImg = tileParkPath
-				}
-				screen.DrawImage(tileImg, op)
-			}
-		}
-		// Centered horizontal stepping-stone path connecting west/east park entries cleanly
-		pathY := py + pk.H*0.5 - 16
-		for pCol := 0; pCol < 4; pCol++ {
-			op.GeoM.Reset()
-			op.GeoM.Translate(float64(gx0-camX+float32(pCol*tileSize)), float64(pathY))
-			screen.DrawImage(tileParkPath, op)
-		}
-		// Crisp stone border rims
-		vector.StrokeRect(screen, px, py, pk.W, pk.H, 2.0, color.RGBA{230, 220, 200, 220}, false)
-		vector.StrokeRect(screen, gx0-camX, gy0-camY, gw, gh, 1.5, color.RGBA{72, 130, 68, 220}, false)
-	}
-
 	// 5. Designated Yellow BUS Bays (or Golden ZTL 4x during DistrictEventZTLJam)
 	bayPulse := float32(0.5 + 0.5*math.Sin(float64(r.tick*4.5)))
 	isZTLJam := w.DistrictEvent.Active == game.DistrictEventZTLJam
@@ -487,9 +342,16 @@ func (r *Renderer) drawArenaTiles(screen *ebiten.Image, w *game.World, camX, cam
 			badgeW := float32(98)
 			badgeX := snapPixel(bx + (bay.W-badgeW)*0.5)
 			badgeY := snapPixel(by + 10)
+			if covered(badgeX, badgeY, badgeW) {
+				continue
+			}
 			vector.DrawFilledRect(screen, badgeX, badgeY, badgeW, 15, Premul(38, 24, 43, 232), false)
 			vector.StrokeRect(screen, badgeX+0.5, badgeY+0.5, badgeW-1, 14, 1, PremulColor(colGold, 220), false)
-			r.drawTextColored(screen, "ZTL 4x$+XP +1", int(badgeX+4), int(badgeY), actionCream)
+			msg := "ZTL 4x$+XP +1"
+			if w.IsCampus() {
+				msg = "AULA x4 +1"
+			}
+			r.drawTextColored(screen, msg, int(badgeX+4), int(badgeY), actionCream)
 			r.DrawSpriteIcon(screen, assets.SpriteIconStarWanted, badgeX+84, badgeY+1, 1.0)
 			continue
 		}
@@ -504,11 +366,18 @@ func (r *Renderer) drawArenaTiles(screen *ebiten.Image, w *game.World, camX, cam
 		// Corner chevrons
 		vector.DrawFilledRect(screen, bx+2, by+2, 8, 3, colGold, false)
 		vector.DrawFilledRect(screen, bx+bay.W-10, by+bay.H-5, 8, 3, colGold, false)
-		r.drawScaledText(screen, "AREA BUS +40%", int(bx+5), int(by+11), 1.0, colGold, colOutline)
+		if covered(bx+5, by+11, 80) {
+			continue
+		}
+		area := "AREA BUS +40%"
+		if w.IsCampus() {
+			area = "AREA BUS +"
+		}
+		r.drawScaledText(screen, area, int(bx+5), int(by+11), 1.0, colGold, colOutline)
 	}
 
 	// Restricted bays use the same coral edge language as the police warnings.
-	for _, z := range w.ZTLZones {
+	for zi, z := range w.ZTLZones {
 		zx, zy := snapPixel(z.X-camX), snapPixel(z.Y-camY)
 		if zx+z.W < 0 || zx >= game.ScreenWidth || zy+z.H < 0 || zy >= game.ScreenHeight {
 			continue
@@ -519,8 +388,15 @@ func (r *Renderer) drawArenaTiles(screen *ebiten.Image, w *game.World, camX, cam
 			vector.StrokeLine(screen, x, zy+5, x+4, zy+1, 1, PremulColor(actionCoral, 155), false)
 			vector.StrokeLine(screen, x, zy+z.H-2, x+4, zy+z.H-6, 1, PremulColor(actionCoral, 155), false)
 		}
+		if covered(zx+5, zy+9, 98) {
+			continue
+		}
 		vector.DrawFilledRect(screen, zx+5, zy+9, 98, 15, Premul(38, 24, 43, 220), false)
-		r.drawTextColored(screen, "ZTL 3x$+XP +1", int(zx)+9, int(zy)+9, actionCream)
+		zone := "ZTL 3x$+XP +1"
+		if w.IsCampus() {
+			zone = []string{"SILENZIO +1", "ESAMI +1", "DOCENTI +1"}[zi%3]
+		}
+		r.drawTextColored(screen, zone, int(zx)+9, int(zy)+9, actionCream)
 		r.DrawSpriteIcon(screen, assets.SpriteIconStarWanted, zx+89, zy+10, 1.0)
 	}
 
@@ -530,34 +406,15 @@ func (r *Renderer) drawArenaTiles(screen *ebiten.Image, w *game.World, camX, cam
 		zx, zy := mz.X-camX, mz.Y-camY
 		vector.DrawFilledRect(screen, zx, zy, mz.W, mz.H, Premul(255, 35, 85, 32), false)
 		vector.StrokeRect(screen, zx, zy, mz.W, mz.H, 2.5, Premul(255, 45, 95, 220), false)
-		r.drawScaledText(screen, "ZTL MARZIALE (NO PERFECT = +1", int(zx+14), int(zy+10), 1.0, colRedAlert, colOutline)
+		msg := "ZTL MARZIALE (NO PERFECT = +1"
+		if w.IsCampus() {
+			msg = "ESAME (NO PERFECT = +1"
+		}
+		r.drawScaledText(screen, msg, int(zx+14), int(zy+10), 1.0, colRedAlert, colOutline)
 		r.DrawSpriteIcon(screen, assets.SpriteIconStarWanted, zx+190, zy+11, 1.0)
 		r.drawScaledText(screen, ")", int(zx+203), int(zy+10), 1.0, colRedAlert, colOutline)
 	}
 
-	// 7. South Boardwalk Wooden Railing & Shimmering Canal Reflections
-	bwTopY := w.BoardwalkY - camY
-	vector.DrawFilledRect(screen, -camX, bwTopY-2, game.ArenaWidth, 3, Premul(112, 74, 44, 240), false)
-
-	railY := w.CanalY - 6 - camY
-	vector.DrawFilledRect(screen, -camX, railY, game.ArenaWidth, 3, color.RGBA{196, 146, 94, 255}, false)
-	vector.DrawFilledRect(screen, -camX, railY+3, game.ArenaWidth, 2, color.RGBA{74, 44, 28, 255}, false)
-	for rx := 16; rx < game.ArenaWidth; rx += 32 {
-		px := float32(rx) - camX
-		vector.DrawFilledRect(screen, px-2, railY-5, 5, 11, color.RGBA{164, 112, 68, 255}, false)
-		vector.StrokeRect(screen, px-2, railY-5, 5, 11, 1, colOutline, false)
-	}
-
-	// Animated canal water reflections along Southern Canal
-	waterTopY := w.CanalY - camY
-	vector.DrawFilledRect(screen, -camX, waterTopY, game.ArenaWidth, 3, Premul(22, 76, 112, 200), false)
-	for i := 0; i < 18; i++ {
-		wx := float32(i*74) + float32(math.Sin(float64(r.tick*1.8+float32(i))))*14.0 - camX
-		wy := waterTopY + 8 + float32((i*11)%24)
-		wLen := float32(18 + (i%3)*10)
-		alpha := uint8(95 + 65*math.Sin(float64(r.tick*3.1+float32(i)*1.3)))
-		vector.DrawFilledRect(screen, wx, wy, wLen, 2, Premul(185, 245, 255, alpha), false)
-	}
 }
 
 func (r *Renderer) drawExpressLanes(screen *ebiten.Image, w *game.World, camX, camY float32) {
@@ -637,7 +494,7 @@ func (r *Renderer) drawStopCirclesAndTethers(screen *ebiten.Image, w *game.World
 		}
 
 		// Kawaii Tear-Graze ring around Alfredo
-		if st.Arch == game.ArchKawaii && st.PlayerInside {
+		if !w.IsCampus() && st.Arch == game.ArchKawaii && st.PlayerInside {
 			px, py := w.Player.X-camX, w.Player.Y-camY
 			vector.StrokeCircle(screen, px, py, st.GrazeRadius(), 1.5, Premul(255, 160, 210, 190), true)
 		}
@@ -749,6 +606,9 @@ func (r *Renderer) drawYSortedWorld(screen *ebiten.Image, w *game.World, camX, c
 
 	for i := range w.Props {
 		pr := &w.Props[i]
+		if pr.Kind == game.PropCatsClutter && w.ExploreDistrict() {
+			continue
+		}
 		px, py := pr.X-camX, pr.Y-camY
 		if px+pr.W < -48 || px > game.ScreenWidth+48 || py+pr.H < -48 || py > game.ScreenHeight+48 {
 			continue
@@ -804,7 +664,14 @@ func (r *Renderer) drawYSortedWorld(screen *ebiten.Image, w *game.World, camX, c
 	for _, item := range r.drawables {
 		switch item.kind {
 		case drawProp:
-			r.drawSingleProp(screen, &w.Props[item.idx], camX, camY)
+			prop := &w.Props[item.idx]
+			if w.IsCampus() {
+				r.campusProp(screen, prop, camX, camY)
+			} else if prop.Kind >= game.PropFlorist && prop.Kind <= game.PropBooks {
+				r.drawStall(screen, prop, camX, camY, w)
+			} else {
+				r.drawSingleProp(screen, prop, camX, camY)
+			}
 		case drawHealPickup:
 			r.drawSingleHealPickup(screen, &w.HealPickups[item.idx], camX, camY)
 		case drawShop:
@@ -814,9 +681,9 @@ func (r *Renderer) drawYSortedWorld(screen *ebiten.Image, w *game.World, camX, c
 		case drawChest:
 			r.drawSingleChest(screen, w, &w.Chests[item.idx], camX, camY)
 		case drawStop:
-			r.drawSingleStop(screen, &w.Stops[item.idx], camX, camY)
+			r.drawSingleStop(screen, &w.Stops[item.idx], camX, camY, w.IsCampus())
 		case drawGirl:
-			r.drawSingleGirl(screen, &w.Girls[item.idx], camX, camY)
+			r.drawSingleGirl(screen, &w.Girls[item.idx], camX, camY, w.IsCampus())
 		case drawOfficer:
 			r.drawSingleOfficer(screen, &w.Police.Officers[item.idx], camX, camY)
 		case drawCruiser:
@@ -913,12 +780,23 @@ func propSpriteKey(kind game.PropKind) string {
 }
 
 func (r *Renderer) drawSingleProp(screen *ebiten.Image, pr *game.MapProp, camX, camY float32) {
+
 	key := propSpriteKey(pr.Kind)
 	if key == "" {
 		return
 	}
 
 	img := r.sprites.Get(key)
+	if pr.Kind == game.PropTreeLush {
+		variation := 0
+		if pr.X > 640 {
+			variation = 1
+		}
+		if r.trees[variation] == nil {
+			r.trees[variation] = ebiten.NewImageFromImage(floweringTree(variation))
+		}
+		img = r.trees[variation]
+	}
 	iw := float32(img.Bounds().Dx())
 	ih := float32(img.Bounds().Dy())
 
@@ -1035,7 +913,14 @@ func (r *Renderer) drawSingleHealPickup(screen *ebiten.Image, hp *game.HealPicku
 	vector.DrawFilledRect(screen, spX-0.5, spY-2.0, 1.1, 4.0, Premul(255, 252, 210, spA), false)
 }
 
+func (r *Renderer) interactionLabel(name string) string {
+	return "[" + r.controlHint(r.Keys[8], "X") + "] " + name
+}
+
 func (r *Renderer) drawMouseLMBIcon(dst *ebiten.Image, x, y float32, scale float64) {
+	if r.PadActive {
+		return
+	}
 	img := r.sprites.Get(assets.SpriteIconMouseLMB)
 	op := &ebiten.DrawImageOptions{}
 	if scale > 0 && scale != 1.0 {
@@ -1060,10 +945,13 @@ func (r *Renderer) drawSingleShop(screen *ebiten.Image, w *game.World, sh *game.
 	dx := w.Player.X - sh.X
 	dy := w.Player.Y - sh.Y
 	if dx*dx+dy*dy <= sh.Radius*sh.Radius {
-		lbl := "[E / CLICK SX] DISTRIBUTORE (CURE, TANGENTE, RELIQUIE)"
+		lbl := r.interactionLabel("DISTRIBUTORE")
+		if w.IsCampus() {
+			lbl = r.interactionLabel("CAFFÈ")
+		}
 		pw := float32(textPixelWidth(lbl, 1.0) + 26)
 		px := clampF(sx-pw*0.5, 4, game.ScreenWidth-pw-4)
-		py := clampF(sy-40, 30, game.ScreenHeight-24)
+		py := clampF(sy-40, w.StopSafeTopY(), 288)
 		drawPillBadge(screen, px, py, pw, 20, colHudBg, colGyaru)
 		r.drawMouseLMBIcon(screen, px+3, py+3, 0.88)
 		r.drawTextColored(screen, lbl, int(px+20), int(py+2), colGyaru)
@@ -1089,10 +977,10 @@ func (r *Renderer) drawSingleSlotMachine(screen *ebiten.Image, w *game.World, sm
 	dx := w.Player.X - sm.X
 	dy := w.Player.Y - sm.Y
 	if dx*dx+dy*dy <= sm.Radius*sm.Radius {
-		lbl := fmt.Sprintf("[E / CLICK SX] SLOT 777 ($%d)", sm.SpinCost)
+		lbl := r.interactionLabel(fmt.Sprintf("SLOT 777 ($%d)", sm.SpinCost))
 		pw := float32(textPixelWidth(lbl, 1.0) + 26)
 		px := clampF(sx-pw*0.5, 4, game.ScreenWidth-pw-4)
-		py := clampF(sy-42, 30, game.ScreenHeight-24)
+		py := clampF(sy-42, w.StopSafeTopY(), 288)
 		drawPillBadge(screen, px, py, pw, 20, colHudBg, colGold)
 		r.drawMouseLMBIcon(screen, px+3, py+3, 0.88)
 		r.drawTextColored(screen, lbl, int(px+20), int(py+2), colGold)
@@ -1155,7 +1043,7 @@ func (r *Renderer) drawSingleChest(screen *ebiten.Image, w *game.World, ch *game
 		screen.DrawImage(keyImg, kop)
 
 		if d2 <= 90*90 {
-			lbl := "AVVICINATI / [E] APRI BAULE (1 CHIAVE)"
+			lbl := r.interactionLabel("APRI BAULE (1 CHIAVE)")
 			pw := float32(textPixelWidth(lbl, 1.0) + 26)
 			px := clampF(sx-pw*0.5, 4, game.ScreenWidth-pw-4)
 			py := clampF(sy-48, w.StopSafeTopY(), game.ScreenHeight-24)
@@ -1173,7 +1061,7 @@ func (r *Renderer) drawSingleChest(screen *ebiten.Image, w *game.World, ch *game
 	}
 }
 
-func (r *Renderer) drawSingleStop(screen *ebiten.Image, st *game.BusStop, camX, camY float32) {
+func (r *Renderer) drawSingleStop(screen *ebiten.Image, st *game.BusStop, camX, camY float32, campus bool) {
 	var key string
 	switch st.Arch {
 	case game.ArchEmo:
@@ -1201,7 +1089,11 @@ func (r *Renderer) drawSingleStop(screen *ebiten.Image, st *game.BusStop, camX, 
 	op := &ebiten.DrawImageOptions{}
 	op.GeoM.Translate(-bw*0.5, -bh*0.5)
 	op.GeoM.Translate(float64(sx), float64(sy-dropHeight))
-	screen.DrawImage(img, op)
+	if campus {
+		r.campusShelter(screen, sx, sy-dropHeight, st.Arch)
+	} else {
+		screen.DrawImage(img, op)
+	}
 
 	// Back-glass shield pips above shelter
 	sy -= dropHeight
@@ -1253,16 +1145,16 @@ func (r *Renderer) drawSingleStop(screen *ebiten.Image, st *game.BusStop, camX, 
 	}
 }
 
-func (r *Renderer) drawSingleGirl(screen *ebiten.Image, g *game.Girl, camX, camY float32) {
+func (r *Renderer) drawSingleGirl(screen *ebiten.Image, g *game.Girl, camX, camY float32, campus bool) {
 	gx, gy := g.X-camX, g.Y-camY
 	op := &ebiten.DrawImageOptions{}
 
 	// Ground shadow
-	drawContactShadow(screen, gx, gy+12, 18)
+	drawContactShadow(screen, gx, gy+13, 22)
 
 	if g.IsVIP {
 		vipAura := r.sprites.Get(assets.SpriteVIPAura)
-		pulse := 1.0 + 0.12*float64(math.Sin(float64(r.tick*7.0)))
+		pulse := 1.28 + 0.12*float64(math.Sin(float64(r.tick*7.0)))
 		aw := float64(vipAura.Bounds().Dx())
 		ah := float64(vipAura.Bounds().Dy())
 		op.GeoM.Reset()
@@ -1272,28 +1164,12 @@ func (r *Renderer) drawSingleGirl(screen *ebiten.Image, g *game.Girl, camX, camY
 		screen.DrawImage(vipAura, op)
 	}
 
-	var sheetKey string
-	switch g.Arch {
-	case game.ArchEmo:
-		sheetKey = assets.SpriteGirlEmoSheet
-	case game.ArchStudent:
-		sheetKey = assets.SpriteGirlStudentSheet
-	case game.ArchKawaii:
-		sheetKey = assets.SpriteGirlKawaiiSheet
-	default:
-		sheetKey = assets.SpriteGirlGyaruSheet
-	}
-	frame, lift := 0, float32(0)
+	name := StopCast(campus, int(g.Arch))
+	frame := idlePose(g.AnimTimer + float32(g.ID))
 	if g.VX*g.VX+g.VY*g.VY > 64 {
-		phase := int(g.AnimTimer*9) % 4
-		frame = [4]int{1, 0, 2, 0}[phase]
-		if phase%2 == 1 {
-			lift = 1
-		}
-	} else if int(g.AnimTimer*3+float32(g.ID))%7 == 0 {
-		lift = 1
+		frame = 3 + int(g.AnimTimer*12)%6
 	}
-	img := r.sprites.GetSheetFrame(sheetKey, frame, 32, 32)
+	img := r.sprites.Cast(name, frame)
 	bw := float64(img.Bounds().Dx())
 	bh := float64(img.Bounds().Dy())
 
@@ -1302,7 +1178,7 @@ func (r *Renderer) drawSingleGirl(screen *ebiten.Image, g *game.Girl, camX, camY
 	if g.VX < -4 {
 		op.GeoM.Scale(-1, 1)
 	}
-	op.GeoM.Translate(float64(snapPixel(gx)), float64(snapPixel(gy)-lift))
+	op.GeoM.Translate(float64(snapPixel(gx)), float64(snapPixel(gy)-3))
 	if g.EnragedTimer > 0 {
 		op.ColorScale.Scale(1.3, 0.6, 0.6, 1.0)
 	}
@@ -1358,22 +1234,11 @@ func (r *Renderer) drawSingleCruiser(screen *ebiten.Image, c *game.PoliceCruiser
 }
 
 func (r *Renderer) drawBossEntity(screen *ebiten.Image, w *game.World, camX, camY float32) {
-	var key string
-	switch w.Boss.Kind {
-	case game.BossBestFriend:
-		key = assets.SpriteBossBestFriend
-	case game.BossLover:
-		key = assets.SpriteBossLover
-	case game.BossProfessor:
-		key = assets.SpriteBossProfessor
-	case game.BossExecutive:
-		key = assets.SpriteBossExecutive
-	case game.BossRector:
-		key = assets.SpriteBossRector
-	default:
-		key = assets.SpriteBossMom
+	pose := idlePose(w.Boss.PhaseTimer)
+	if w.Boss.ShootTimer < .25 || w.Boss.EnrageFlashTimer > .35 {
+		pose = 3
 	}
-	img := r.sprites.Get(key)
+	img := r.sprites.BossFrame(int(w.Boss.Kind), pose)
 	bw := float64(img.Bounds().Dx())
 	bh := float64(img.Bounds().Dy())
 	bx, by := w.Boss.X-camX, w.Boss.Y-camY
@@ -1396,7 +1261,7 @@ func (r *Renderer) drawBossEntity(screen *ebiten.Image, w *game.World, camX, cam
 			if int(r.tick*4)%2 == 0 {
 				lbl := "ESCA?"
 				lw := textPixelWidth(lbl, 1.0)
-				r.drawScaledText(screen, lbl, int(cx)-lw/2, int(cy-29), 1.0, colGyaru, colOutline)
+				r.drawScaledText(screen, lbl, int(cx)-lw/2, int(cy-37), 1.0, colGyaru, colOutline)
 			}
 		}
 		vector.StrokeCircle(screen, bx, by, 26, 1.4, PremulColor(colGold, 210), true)
@@ -1427,13 +1292,13 @@ func (r *Renderer) drawBossEntity(screen *ebiten.Image, w *game.World, camX, cam
 		if escCnt := w.Boss.ActiveEscortCount(); escCnt > 0 {
 			lbl := fmt.Sprintf("SCORTA x%d", escCnt)
 			lw := textPixelWidth(lbl, 1.0)
-			r.drawScaledText(screen, lbl, int(bx)-lw/2, int(by-39), 1.0, colGold, colOutline)
+			r.drawScaledText(screen, lbl, int(bx)-lw/2, int(by-47), 1.0, colGold, colOutline)
 		}
 	}
 	if w.Boss.Kind == game.BossRector && w.Boss.MartialZTLActive {
 		lbl := "SOLO PERFECT!"
 		lw := textPixelWidth(lbl, 1.0)
-		r.drawScaledText(screen, lbl, int(bx)-lw/2, int(by-39), 1.0, colRedAlert, colOutline)
+		r.drawScaledText(screen, lbl, int(bx)-lw/2, int(by-47), 1.0, colRedAlert, colOutline)
 	}
 
 	drawContactShadow(screen, bx, by+15, 25)
@@ -1453,7 +1318,7 @@ func (r *Renderer) drawBossEntity(screen *ebiten.Image, w *game.World, camX, cam
 	segW := float32(12)
 	totalW := float32(w.Boss.MaxShields)*(segW+2) - 2
 	sx := bx - totalW*0.5
-	sy := by - 26
+	sy := by - 31
 	for i := 0; i < w.Boss.MaxShields; i++ {
 		c := color.RGBA{45, 30, 60, 210}
 		if i < w.Boss.Shields {
@@ -1466,8 +1331,7 @@ func (r *Renderer) drawBossEntity(screen *ebiten.Image, w *game.World, camX, cam
 
 func (r *Renderer) drawPlayerEntity(screen *ebiten.Image, w *game.World, camX, camY float32) {
 	p := &w.Player
-	dashImg := r.sprites.Get(assets.PlayerSkinSpriteKey(r.playerSkin, "dash"))
-
+	dashImg := r.sprites.PlayerFrame(r.playerSkin, 9)
 	op := &ebiten.DrawImageOptions{}
 	bw := float64(dashImg.Bounds().Dx())
 	bh := float64(dashImg.Bounds().Dy())
@@ -1486,7 +1350,7 @@ func (r *Renderer) drawPlayerEntity(screen *ebiten.Image, w *game.World, camX, c
 		if af.FacingX < 0 {
 			op.GeoM.Scale(-1, 1)
 		}
-		op.GeoM.Translate(float64(snapPixel(af.X-camX)), float64(snapPixel(af.Y-camY)))
+		op.GeoM.Translate(float64(snapPixel(af.X-camX)), float64(snapPixel(af.Y-camY)-3))
 		op.ColorScale.Reset()
 		op.ColorScale.ScaleWithColor(PremulColor(trail, uint8(168*af.Alpha)))
 		screen.DrawImage(dashImg, op)
@@ -1494,52 +1358,34 @@ func (r *Renderer) drawPlayerEntity(screen *ebiten.Image, w *game.World, camX, c
 	op.ColorScale.Reset()
 
 	px, py := p.X-camX, p.Y-camY
-	var pose string
-	facing, lift := p.FacingX, float32(0)
-	if p.DashTimer > 0 {
-		drawDashStreak(screen, px, py, p.DashDirX, p.DashDirY, clampF(p.DashTimer/0.16, 0, 1), trail)
-	}
-	anim := p.AnimState
-	if p.ThrowAnimTimer > 0 && p.DashTimer <= 0 {
-		anim = game.AnimThrow
-	}
-	switch anim {
-	case game.AnimDash:
-		pose = "dash"
+	facing := p.FacingX
+	frame := idlePose(p.AnimTimer)
+	switch {
+	case p.DashTimer > 0 || p.AnimState == game.AnimDash:
+		if p.DashTimer > 0 {
+			drawDashStreak(screen, px, py, p.DashDirX, p.DashDirY, clampF(p.DashTimer/0.16, 0, 1), trail)
+		}
 		if p.DashDirX != 0 {
 			facing = p.DashDirX
 		}
-	case game.AnimThrow:
-		pose = "throw"
+		frame = 9
+	case p.ThrowAnimTimer > 0 || p.AnimState == game.AnimThrow:
 		if p.ThrowFacingX != 0 {
 			facing = p.ThrowFacingX
 		}
-		if p.ThrowAnimTimer > 0.15 {
-			lift = 1
-		}
-	case game.AnimRun:
-		step := int(p.AnimTimer*12) % 4
-		pose = [4]string{"run_0", "run_1", "run_2", "run_3"}[step]
-		if step%2 == 1 {
-			lift = 1
-		}
-	default:
-		if int(p.AnimTimer*3)%2 == 0 {
-			pose = "idle_0"
-		} else {
-			pose = "idle_1"
-		}
+		frame = 10
+	case p.AnimState == game.AnimRun:
+		frame = 3 + int(p.AnimTimer*16)%6
 	}
-
-	img := r.sprites.Get(assets.PlayerSkinSpriteKey(r.playerSkin, pose))
-	drawContactShadow(screen, px, py+12, 18)
+	img := r.sprites.PlayerFrame(r.playerSkin, frame)
+	drawContactShadow(screen, px, py+13, 21)
 
 	op.GeoM.Reset()
 	op.GeoM.Translate(-float64(img.Bounds().Dx())*0.5, -float64(img.Bounds().Dy())*0.5)
 	if facing < 0 {
 		op.GeoM.Scale(-1, 1)
 	}
-	op.GeoM.Translate(float64(snapPixel(px)), float64(snapPixel(py)-lift))
+	op.GeoM.Translate(float64(snapPixel(px)), float64(snapPixel(py)-3))
 	op.ColorScale.Reset()
 	if p.InvulnTimer > 0 && p.DashTimer <= 0 {
 		pulse := float32(0.5 + 0.5*math.Sin(float64(r.tick*35)))
@@ -1595,10 +1441,15 @@ func (r *Renderer) drawBuses(screen *ebiten.Image, w *game.World, camX, camY flo
 			continue
 		}
 		bx, by := snapPixel(b.X-camX), snapPixel(b.Y-camY)
+		if b.PortalOut > 0 {
+			r.portalBus(screen, busImg, b, camX, by)
+			continue
+		}
 		if bx < -115 || bx > game.ScreenWidth+188 || by < -27 || by > game.ScreenHeight+27 {
 			continue
 		}
 		drawContactShadow(screen, bx, by+17, 81)
+
 		r.drawAdditiveBeam(screen, bx+55, by+8, 64, 12, actionCream, 0.24)
 		r.drawAdditiveBeam(screen, bx-59, by+11, 75, 10, tail, 0.17)
 		for i := 0; i < 5; i++ {
@@ -1623,6 +1474,9 @@ func (r *Renderer) drawBuses(screen *ebiten.Image, w *game.World, camX, camY flo
 		op.GeoM.Translate(-bw*0.5, -bh*0.5)
 		op.GeoM.Translate(float64(bx), float64(by)-lift)
 		op.ColorScale.Reset()
+		if w.Player.Y-b.Y < 24 && w.Player.Y-b.Y > -24 && w.Player.X-b.X < 58 && w.Player.X-b.X > -58 {
+			op.ColorScale.ScaleAlpha(.6)
+		}
 		screen.DrawImage(busImg, op)
 	}
 }
@@ -1638,6 +1492,27 @@ func (r *Renderer) drawBullets(screen *ebiten.Image, w *game.World, camX, camY f
 
 		var key string
 		var trailCol color.RGBA
+		if w.IsCampus() {
+			switch b.Kind {
+			case game.BulletRazor:
+				vector.DrawFilledCircle(screen, bx, by, 7.5, runInk, false)
+				emblem(screen, campusMarks[0], bx-6, by-6, 1, runLilac)
+				continue
+			case game.BulletProtractor:
+				campusBall(screen, bx, by, 6)
+				continue
+			case game.BulletTear:
+				vector.DrawFilledCircle(screen, bx, by, 7.5, runInk, false)
+				emblem(screen, campusMarks[2], bx-6, by-6, 1, runPink)
+				continue
+			case game.BulletFlash:
+				vector.DrawFilledCircle(screen, bx, by, 6.5, runInk, false)
+				vector.DrawFilledCircle(screen, bx, by, 5, runTeal, false)
+				vector.DrawFilledCircle(screen, bx, by, 3, pigment(0x4470a4), false)
+				vector.DrawFilledCircle(screen, bx-2, by-2, 2, runCream, false)
+				continue
+			}
+		}
 		hasTrail := false
 		switch b.Kind {
 		case game.BulletRazor:
@@ -1698,6 +1573,12 @@ func (r *Renderer) drawHeliSpotlight(screen *ebiten.Image, w *game.World, camX, 
 		return
 	}
 	hx, hy := w.Police.Heli.X-camX, w.Police.Heli.Y-camY
+	if w.IsCampus() {
+		for i := -3; i <= 3; i++ {
+			u := float32(i) * 25
+			vector.StrokeLine(screen, hx+u+118, -30, hx+u, hy, 21, Premul(255, 244, 183, 45), false)
+		}
+	}
 	vector.DrawFilledCircle(screen, hx, hy, w.Police.Heli.Radius, Premul(255, 250, 180, 48), true)
 	vector.StrokeCircle(screen, hx, hy, w.Police.Heli.Radius, 2.0, Premul(255, 50, 80, 210), true)
 	r.drawScaledText(screen, "ELICOTTERO 5*", int(hx)-38, int(hy)-int(w.Police.Heli.Radius)-14, 1.0, colRedAlert, colOutline)
@@ -1734,8 +1615,7 @@ func (r *Renderer) drawPlayerHealthBar(screen *ebiten.Image, w *game.World, camX
 		pipGap   = float32(1.2)
 	)
 	capW := leftPad + pipsAreaW + rightPad
-	barX := clampF(px-capW*0.5, 4, game.ScreenWidth-capW-4)
-	barY := clampF(py+14, 4, game.ScreenHeight-14)
+	barX, barY := meterPosition(w, px, py, capW)
 
 	hitFlash := p.InvulnTimer > 0.85
 	healFlash := p.HealFlashTimer > 0
@@ -1779,7 +1659,7 @@ func (r *Renderer) drawPlayerHealthBar(screen *ebiten.Image, w *game.World, camX
 	pipY := barY + 1.4
 	for i := 0; i < maxHP; i++ {
 		x0 := barX + leftPad + float32(i)*(pipW+pipGap)
-		if i < p.HP {
+		if i*p.MaxHP < p.HP*maxHP {
 			pipCol := color.RGBA{255, 64, 108, 255} // Glowing ruby/coral
 			if hitFlash {
 				pipCol = color.RGBA{255, 255, 255, 255}
@@ -1905,6 +1785,7 @@ func (r *Renderer) drawPlayerStatusIndicators(screen *ebiten.Image, w *game.Worl
 		return
 	}
 
+	areas := r.actionAreas(w)
 	by := py - 34
 	if p.StunTimer > 0 {
 		by = py - 38
@@ -1913,7 +1794,14 @@ func (r *Renderer) drawPlayerStatusIndicators(screen *ebiten.Image, w *game.Worl
 		b := badges[i]
 		bw := float32(textPixelWidth(b.label, 1.0) + 10)
 		bx := clampF(px-bw*0.5, 4, game.ScreenWidth-bw-4)
-		ry := clampF(by, 27, game.ScreenHeight-62)
+		ry := min(by, game.ScreenHeight-65)
+		for ry >= w.StopSafeTopY() && areas.overlaps(image.Rect(int(bx), int(ry), int(bx+bw), int(ry)+14)) {
+			ry -= 15
+		}
+		if ry < w.StopSafeTopY() {
+			break
+		}
+		by = ry
 		drawPillBadge(screen, bx, ry, bw, 13, b.bgCol, b.borderCol)
 		r.drawTextColored(screen, b.label, int(bx+5), int(ry-1), b.txtCol)
 		by -= 15
@@ -1921,7 +1809,7 @@ func (r *Renderer) drawPlayerStatusIndicators(screen *ebiten.Image, w *game.Worl
 }
 
 func (r *Renderer) drawAimAndRange(screen *ebiten.Image, w *game.World, camX, camY float32) {
-	if st := focusedStop(w); st != nil && st.PlayerInside && r.stopPanelRect(st).W > 0 {
+	if st := w.FocusedStop(); st != nil && st.PlayerInside && actionPanelHeight(st) > 0 {
 		return // Mouse clicks act on the active minigame or boarding combo here.
 	}
 	fb := w.EvaluateAim(r.aimX, r.aimY)
@@ -1938,16 +1826,18 @@ func (r *Renderer) drawAimAndRange(screen *ebiten.Image, w *game.World, camX, ca
 		showingRecall := false
 		for i := range w.Stops {
 			st := &w.Stops[i]
-			if !st.Active || st.BusRushTriggered || st.Combo.Active {
+			if r.PadActive || !st.Active || st.BusRushTriggered || st.Combo.Active {
 				continue
 			}
 			dx := fb.ClampedX - st.X
 			dy := fb.ClampedY - st.Y
 			if dx*dx+dy*dy <= 44.0*44.0 {
-				lbl := "CLICK SX RICHIAMA"
+				lbl := "CLIC PER RICHIAMO"
 				bw := float32(len(lbl)*6 + 22)
-				badgeX := clampF(sx+14, 4, game.ScreenWidth-bw-4)
-				badgeY := clampF(sy-14, 28, game.ScreenHeight-70)
+				badgeX, badgeY := aimBadgePosition(w, sx, sy, camX, camY, bw)
+				if badgeY < 0 {
+					break
+				}
 				drawPillBadge(screen, badgeX, badgeY, bw, 17, Premul(18, 42, 54, 225), colGyaru)
 				r.drawMouseLMBIcon(screen, badgeX+3, badgeY+2, 0.80)
 				r.drawScaledText(screen, lbl, int(badgeX+18), int(badgeY+1), 1.0, colGyaru, colOutline)
@@ -2010,8 +1900,10 @@ func (r *Renderer) drawAimAndRange(screen *ebiten.Image, w *game.World, camX, ca
 			if !showingRecall {
 				cdText := fmt.Sprintf("%.1fs", w.Player.StopCooldownTimer)
 				bw := float32(len(cdText)*6 + 8)
-				bx := clampF(sx-bw/2, 4, game.ScreenWidth-bw-4)
-				by := clampF(sy+15, 28, game.ScreenHeight-22)
+				bx, by := aimBadgePosition(w, sx, sy, camX, camY, bw)
+				if by < 0 {
+					return
+				}
 				drawPillBadge(screen, bx, by, bw, 15, Premul(20, 14, 34, 215), arcCol)
 				r.drawTextColored(screen, cdText, int(bx+4), int(by+1), arcCol)
 			}
@@ -2031,8 +1923,10 @@ func (r *Renderer) drawAimAndRange(screen *ebiten.Image, w *game.World, camX, ca
 			if !showingRecall {
 				maxText := fmt.Sprintf("MAX %d/%d", w.ActiveStopCount(), w.Player.EffectiveMaxStops())
 				bw := float32(len(maxText)*6 + 8)
-				bx := clampF(sx-bw/2, 4, game.ScreenWidth-bw-4)
-				by := clampF(sy+15, 28, game.ScreenHeight-22)
+				bx, by := aimBadgePosition(w, sx, sy, camX, camY, bw)
+				if by < 0 {
+					return
+				}
 				drawPillBadge(screen, bx, by, bw, 15, Premul(36, 12, 24, 220), lockCol)
 				r.drawTextColored(screen, maxText, int(bx+4), int(by+1), lockCol)
 			}
@@ -2045,38 +1939,36 @@ func (r *Renderer) drawAimAndRange(screen *ebiten.Image, w *game.World, camX, ca
 	vector.StrokeCircle(screen, px, py, maxRange, 1.0, PremulColor(ac, 65), true)
 	vector.StrokeLine(screen, px, py, sx, sy, 1.0, PremulColor(ac, 75), true)
 
-	if fb.HookCandidateCount > 0 {
-		capSq := fb.PreviewRadius * fb.PreviewRadius
-		for i := range w.Girls {
-			g := &w.Girls[i]
-			if g.HookedByStop != -1 {
-				continue
-			}
-			dx := fb.ClampedX - g.X
-			dy := fb.ClampedY - g.Y
-			if dx*dx+dy*dy <= capSq {
-				gx, gy := g.X-camX, g.Y-camY
-				tCol := Premul(255, 255, 255, 175)
-				ringCol := ac
-				if g.Arch == w.Player.SelectedStopArch {
-					tCol = PremulColor(colGold, 225)
-					ringCol = colGold
+	if r.Calm {
+		pulse = .5
+	}
+	for _, idx := range fb.Targets[:fb.Seats] {
+		g := &w.Girls[idx]
+		x, y := g.X-camX, g.Y-camY
+		ink := runCream
+		if g.Arch == w.Player.SelectedStopArch {
+			ink = runGold
+			drawHeartIcon(screen, x, y-22-pulse*2, runPink, true)
+		}
+		vector.StrokeLine(screen, sx, sy, x, y, 1, PremulColor(ink, 140), false)
+		for _, dx := range []float32{-1, 1} {
+			for _, dy := range []float32{-1, 1} {
+				bx, by := x+dx*15, y+dy*15
+				for _, width := range []float32{4, 2} {
+					c := ink
+					if width == 4 {
+						c = runInk
+					}
+					vector.StrokeLine(screen, bx, by, bx-dx*6, by, width, c, false)
+					vector.StrokeLine(screen, bx, by, bx, by-dy*6, width, c, false)
 				}
-				vector.StrokeLine(screen, sx, sy, gx, gy, 2.2, PremulColor(ac, 90), true)
-				vector.StrokeLine(screen, sx, sy, gx, gy, 1.2, tCol, true)
-				vector.StrokeCircle(screen, gx, gy, 13+2*pulse, 1.5, ringCol, true)
 			}
 		}
-		if w.Boss.Active && w.Boss.HookedByStop == -1 {
-			bossR := fb.PreviewRadius + 24.0
-			dx := fb.ClampedX - w.Boss.X
-			dy := fb.ClampedY - w.Boss.Y
-			if dx*dx+dy*dy <= bossR*bossR {
-				bx, by := w.Boss.X-camX, w.Boss.Y-camY
-				vector.StrokeLine(screen, sx, sy, bx, by, 2.5, colKawaii, true)
-				vector.StrokeCircle(screen, bx, by, 22+2*pulse, 2.0, colGold, true)
-			}
-		}
+	}
+	if fb.IncludesBoss {
+		bx, by := w.Boss.X-camX, w.Boss.Y-camY
+		vector.StrokeLine(screen, sx, sy, bx, by, 2, colKawaii, true)
+		vector.StrokeCircle(screen, bx, by, 22+2*pulse, 2, colGold, true)
 	}
 
 	retCol := ac
@@ -2116,287 +2008,260 @@ func (r *Renderer) drawAimAndRange(screen *ebiten.Image, w *game.World, camX, ca
 		vector.StrokeLine(screen, sx+cb, sy+cb, sx+cb, sy+cb-ct, 1.8, colGold, false)
 	}
 
-	// Show AT MOST 1 concise contextual badge near cursor:
-	// Priority: PERFECT! > SYNERGY! > ZTL 3x > BUS +25% (> HOOK xN)
-	badgeX := clampF(sx+16, 4, game.ScreenWidth-116)
-	badgeY := clampF(sy-14, 28, game.ScreenHeight-70)
-
+	if w.TutorialMode && !w.TutThrewStop && !fb.IsPerfectDrop {
+		return
+	}
+	label := ""
+	ink := runCream
+	n := fb.Seats
+	if fb.IncludesBoss {
+		n++
+	}
 	switch {
+	case fb.Decoy:
+		label = "COPIA!"
+		ink = runCoral
+	case w.CanDirect(w.Player.SelectedStopArch, fb.Matches > 0, fb.IncludesBoss):
+		label = "DIRETTO"
+		ink = runTeal
 	case fb.IsPerfectDrop:
-		const lbl = "PERFECT!"
-		bw := float32(len(lbl)*6 + 20)
-		drawPillBadge(screen, badgeX, badgeY, bw, 15, Premul(48, 32, 6, 220), colGold)
-		drawBoltIcon(screen, badgeX+8, badgeY+7.5, colGold)
-		r.drawScaledText(screen, lbl, int(badgeX+15), int(badgeY+1), 1.0, colGold, colOutline)
-	case fb.SynergyCount > 0:
-		lbl := fmt.Sprintf("SYNERGY x%d!", fb.SynergyCount)
-		bw := float32(len(lbl)*6 + 20)
-		drawPillBadge(screen, badgeX, badgeY, bw, 15, Premul(34, 14, 52, 220), ac)
-		drawHeartIcon(screen, badgeX+8, badgeY+7.5, ac, true)
-		r.drawScaledText(screen, lbl, int(badgeX+15), int(badgeY+1), 1.0, ac, colOutline)
+		label = "PERFECT"
+		ink = runGold
+	case fb.Matches > 0:
+		label = "INTESA"
+		ink = runTeal
 	case fb.InZTL:
-		const lbl = "ZTL 3x +1"
-		bw := float32(len(lbl)*6 + 34)
-		zCol := colRedAlert
-		if pulse > 0.5 {
-			zCol = colGold
+		label = "ZTL 3x"
+		ink = runCoral
+		if w.IsCampus() {
+			label = "AULA 3x"
 		}
-		drawPillBadge(screen, badgeX, badgeY, bw, 16, Premul(48, 8, 22, 225), zCol)
-		drawWarningIcon(screen, badgeX+8, badgeY+8, zCol)
-		r.drawScaledText(screen, lbl, int(badgeX+15), int(badgeY+2), 1.0, zCol, colOutline)
-		r.DrawSpriteIcon(screen, assets.SpriteIconStarWanted, badgeX+71, badgeY+2, 1.0)
+		if fb.InBusBay {
+			label = "4x"
+		}
 	case fb.InBusBay:
-		const lbl = "BUS +25%"
-		bw := float32(len(lbl)*6 + 12)
-		drawPillBadge(screen, badgeX, badgeY, bw, 15, Premul(10, 42, 26, 220), colGreenNeon)
-		r.drawScaledText(screen, lbl, int(badgeX+6), int(badgeY+1), 1.0, colGreenNeon, colOutline)
-	case fb.HookCandidateCount > 0:
-		lbl := fmt.Sprintf("HOOK x%d", fb.HookCandidateCount)
-		bw := float32(len(lbl)*6 + 12)
-		drawPillBadge(screen, badgeX, badgeY, bw, 15, colHoloTranslucent, ac)
-		r.drawScaledText(screen, lbl, int(badgeX+6), int(badgeY+1), 1.0, color.White, colOutline)
+		label = "AREA BUS"
+		ink = runTeal
+	case n > 0:
+		label = "PRESA"
+	default:
+		return
 	}
+	if n > 0 {
+		label += fmt.Sprintf(" x%d", n)
+	}
+	risk := !w.TutorialMode && !fb.Decoy && (fb.InZTL || fb.RidersVIP > 0 || w.Boss.Active && w.Boss.Kind == game.BossRector && !fb.IsPerfectDrop)
+	bw := float32(textPixelWidth(label, 1) + 12)
+	if risk {
+		bw += 17
+	}
+	bx, by := aimBadgePosition(w, sx, sy, camX, camY, bw)
+	if by < 0 {
+		return
+	}
+	drawPillBadge(screen, bx, by, bw, 16, Premul(28, 13, 39, 236), ink)
+	r.drawTextColored(screen, label, int(bx+6), int(by+1), ink)
+	if risk {
+		r.DrawSpriteIcon(screen, assets.SpriteIconStarWanted, bx+bw-18, by+1, 1)
+	}
+
 }
 
-// resolveMouseHoverDir returns r.mouseHoverDir if set, otherwise infers the 4-way quadrant
-// from the cursor position relative to (originX, originY).
-func (r *Renderer) resolveMouseHoverDir(originX, originY float32) int {
-	if r.mouseHoverDir >= game.ActionUp && r.mouseHoverDir <= game.ActionLeft {
-		return r.mouseHoverDir
-	}
-	qdx := r.mouseScreenX - originX
-	qdy := r.mouseScreenY - originY
-	if qdx != 0 || qdy != 0 {
-		if math.Abs(float64(qdx)) >= math.Abs(float64(qdy)) {
-			if qdx >= 0 {
-				return game.ActionRight
+// Keep the aim label clear of actors even when pointing at a crowd.
+func aimBadgePosition(w *game.World, sx, sy, cx, cy, width float32) (float32, float32) {
+	// Reserve space for the largest HP capsule (60px), Chronos and a 5px gutter.
+	px, py := w.Player.X-cx, w.Player.Y-cy
+	top := w.StopSafeTopY()
+	for _, delta := range [...][2]float32{{23, -12}, {-width - 23, -12}, {-width / 2, -48}, {-width / 2, 32}, {23, -48}, {-width - 23, -48}} {
+		x, y := sx+delta[0], sy+delta[1]
+		if x < 3 || x+width > game.ScreenWidth-4 || y < top || y > 290 {
+			continue
+		}
+		if px > x-35 && px < x+width+35 && py > y-30 && py < y+43 {
+			continue
+		}
+		covered := func(a, b float32) bool { return a-cx > x-22 && a-cx < x+width+22 && b-cy > y-21 && b-cy < y+43 }
+		if w.Boss.Active && covered(w.Boss.X, w.Boss.Y) {
+			continue
+		}
+		free := true
+		for i := range w.Girls {
+			if covered(w.Girls[i].X, w.Girls[i].Y) {
+				free = false
+				break
 			}
-			return game.ActionLeft
 		}
-		if qdy >= 0 {
-			return game.ActionDown
+		if free {
+			return x, y
 		}
-		return game.ActionUp
 	}
-	return game.ActionNone
+	return -1, -1
 }
 
-// drawMouseCompass renders a crisp 4-way directional mouse compass (^ > v <)
-// highlighting the hovered quadrant in bright electric gold-cyan.
-func (r *Renderer) drawMouseCompass(screen *ebiten.Image, cx, cy, dist float32, activeDir, targetDir int) {
-	dirs := [4]struct {
-		id     int
-		dx, dy float32
-	}{
-		{game.ActionUp, 0, -1},
-		{game.ActionRight, 1, 0},
-		{game.ActionDown, 0, 1},
-		{game.ActionLeft, -1, 0},
+func (r *Renderer) drawMouseCompass(screen *ebiten.Image, w *game.World, activeDir, targetDir int) {
+	cx, cy := w.DirectionOrigin()
+	keys := compassKeys(w)
+	if cx == w.Player.X-w.CameraX && cy == w.Player.Y-w.CameraY {
+		// Short diagonal notches mark sector boundaries without covering Alfredo.
+		for _, dx := range []float32{-1, 1} {
+			for _, dy := range []float32{-1, 1} {
+				vector.StrokeLine(screen, cx+dx*24, cy+dy*24, cx+dx*31, cy+dy*31, 2, Premul(34, 12, 54, 190), false)
+				vector.StrokeLine(screen, cx+dx*24, cy+dy*24, cx+dx*31, cy+dy*31, 1, PremulColor(runCream, 195), false)
+			}
+		}
 	}
-
-	// Subtle center compass hub
-	vector.StrokeCircle(screen, cx, cy, 3.0, 1.0, Premul(0, 245, 212, 130), true)
-
-	for _, d := range dirs {
-		ax := cx + d.dx*dist
-		ay := cy + d.dy*dist
-		isHover := d.id == activeDir
-		isTarget := d.id == targetDir
-
-		bg := Premul(22, 18, 42, 155)
+	for dir, key := range keys {
+		ax, ay := key.x, key.y
+		isHover, isTarget := dir == activeDir, dir == targetDir
+		bg := Premul(22, 18, 42, 238)
 		bdr := Premul(110, 125, 165, 160)
-		fg := Premul(180, 195, 225, 185)
-		boxR := float32(7.0)
+		fg := color.RGBA{187, 195, 222, 255}
+		boxR := min(key.r, 10)
 
 		if isTarget {
-			bg = Premul(90, 68, 16, 190)
-			bdr = colGold
-			fg = colGold
+			bg = runGold
+			bdr = runCream
+			fg = runInk
+			boxR = key.r
 		}
 		if isHover {
 			// Electric gold-cyan live hover highlight!
-			bg = Premul(0, 132, 136, 220)
-			bdr = colGold
-			fg = color.RGBA{255, 246, 185, 255}
-			boxR = 8.2
-			vector.StrokeLine(screen, cx+d.dx*4, cy+d.dy*4, ax-d.dx*(boxR+1), ay-d.dy*(boxR+1), 2.0, colGyaru, true)
+			bg = color.RGBA{0, 85, 94, 255}
+			bdr = runTeal
+			fg = runCream
+			if isTarget {
+				bg, fg = runTeal, runInk
+			}
+			boxR = key.r
 		}
 
 		vector.DrawFilledRect(screen, ax-boxR, ay-boxR, boxR*2, boxR*2, bg, false)
 		vector.StrokeRect(screen, ax-boxR, ay-boxR, boxR*2, boxR*2, 1.3, bdr, false)
-		drawArrowIcon(screen, ax, ay, d.id, fg)
+		drawArrowIcon(screen, ax, ay, dir, fg)
 	}
 }
 
-func focusedStop(w *game.World) *game.BusStop {
-	var focusStop *game.BusStop
-	bestFocusD2 := float32(1e12)
-	for i := range w.Stops {
-		st := &w.Stops[i]
-		if !st.Active || st.BusRushTriggered {
-			continue
-		}
-		d2 := (w.Player.X-st.X)*(w.Player.X-st.X) + (w.Player.Y-st.Y)*(w.Player.Y-st.Y)
-
-		if st.PlayerInside || st.CoyoteTimer > 0 {
-			if focusStop == nil || (!focusStop.PlayerInside && focusStop.CoyoteTimer <= 0) || d2 < bestFocusD2 {
-				focusStop = st
-				bestFocusD2 = d2
-			}
-		} else if focusStop == nil {
-			focusStop = st
-			bestFocusD2 = d2
-		}
-	}
-	return focusStop
-}
-
-func (r *Renderer) stopPanelRect(st *game.BusStop) game.Rect {
-	x, y := st.UIAnchorX, st.UIAnchorY
-	if !st.UIAnchored {
-		x, y = 214, 232
-	}
-	var height float32
+func actionPanelHeight(st *game.BusStop) float32 {
 	switch {
 	case st.Minigame.Completed && st.Combo.Active && !st.Combo.Completed:
-		y += 2
-		height = 70
-	case !st.Minigame.Completed && st.Arch == game.ArchStudent:
-		height = 76
-	case !st.Minigame.Completed:
-		return game.Rect{X: x + 32, Y: y, W: 148, H: 78}
+		return 44
+	case st.Minigame.Completed:
+		return 0
+	case st.Arch == game.ArchStudent:
+		return 60
+	case st.Arch == game.ArchEmo:
+		return 70
 	default:
+		return 78
+	}
+}
+
+// Use the same screen-space origin for the sequence, arrows and popup exclusion.
+// A wider gap in directional phases leaves the entire lower arrow visible.
+func (r *Renderer) placedStopPanel(w *game.World, st *game.BusStop) game.Rect {
+	h := actionPanelHeight(st)
+	if h == 0 {
 		return game.Rect{}
 	}
-	if r.dirInputMode == 1 {
-		return game.Rect{X: x + 35, Y: y, W: 142, H: height}
+	cx, cy := w.DirectionOrigin()
+	cx, cy = snapPixel(cx), snapPixel(cy)
+	gap := float32(32)
+	if st.Combo.Active || st.Arch == game.ArchStudent {
+		gap = 60
 	}
-	return game.Rect{X: x, Y: y, W: game.StopPanelDirW, H: height}
+	const width = float32(148)
+	top, bottom := w.StopSafeTopY()+5, float32(game.ScreenHeight-54)
+	box := game.Rect{W: width, H: h}
+	if !r.sidePanel {
+		box.X = clampF(cx-width/2, 8, game.ScreenWidth-width-8)
+		below, above := cy+gap, cy-gap-h
+		// Once the panel flips, avoid jumping back and forth during the same catch.
+		if above >= top && (below+h > bottom || (st.ID != 0 && r.aboveStopID == st.ID)) {
+			r.aboveStopID = st.ID
+			box.Y = above
+			return box
+		}
+		if below+h <= bottom {
+			r.aboveStopID = 0
+			box.Y = below
+			return box
+		}
+	}
+	// At a narrow vertical clearance, keep the panel beside the compass.
+	left := r.panelLeft
+	if cx < width+gap+8 {
+		left = false
+	}
+	if cx > game.ScreenWidth-width-gap-8 {
+		left = true
+	}
+	box.Y = clampF(cy-h/2, top, bottom-h)
+	if left {
+		box.X = cx - gap - width
+		if r.sidePanel {
+			box.X = min(24, box.X)
+		}
+	} else {
+		box.X = cx + gap
+		if r.sidePanel {
+			box.X = max(game.ScreenWidth-width-28, box.X)
+		}
+	}
+	return box
 }
 
 func (r *Renderer) drawDiegeticStopUI(screen *ebiten.Image, w *game.World, camX, camY float32) {
-	pxScreen, pyScreen := w.Player.X-camX, w.Player.Y-camY
-	safeTopY := w.StopSafeTopY()
-
-	for i := range w.Stops {
-		st := &w.Stops[i]
-		if st.Active && !st.BusRushTriggered && !st.PlayerInside {
-			sx, sy := st.X-camX, st.Y-camY
-			dx, dy := sx-pxScreen, sy-pyScreen
-			dist := float32(math.Sqrt(float64(dx*dx + dy*dy)))
-			if dist > 1 {
-				nx, ny := dx/dist, dy/dist
-				ax1, ay1 := pxScreen+nx*20, pyScreen+ny*20
-				ax2, ay2 := pxScreen+nx*38, pyScreen+ny*38
-				blinkCol := actionCoral
-				vector.StrokeLine(screen, ax1, ay1, ax2, ay2, 3.0, blinkCol, true)
-				vector.DrawFilledCircle(screen, ax2, ay2, 3.5, blinkCol, true)
-
-				msg := "TORNA NEL CERCHIO!"
-				mw := float32(textPixelWidth(msg, 1.0) + 24)
-				mx := clampF(pxScreen-mw*0.5, 8, game.ScreenWidth-mw-8)
-				my := clampF(pyScreen-46, safeTopY, game.ScreenHeight-70)
-				drawPillBadge(screen, mx, my, mw, 18, Premul(56, 10, 20, 220), blinkCol)
-				drawWarningIcon(screen, mx+10, my+9, blinkCol)
-				r.drawScaledText(screen, msg, int(mx+19), int(my+2), 1.0, blinkCol, colOutline)
-			}
-			break
-		}
-	}
-
-	st := focusedStop(w)
+	st := w.FocusedStop()
 	if st == nil {
 		return
 	}
 	ac := archetypeColor(st.Arch)
-	panel := r.stopPanelRect(st)
+	panel := r.placedStopPanel(w, st)
 	px, py, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	aroundStop := r.dirInputMode == 1
-	padX, padY := st.PadCenter()
-	if aroundStop {
-		padX, padY = game.ClampCompassScreenPos(st.X-camX, st.Y-camY, safeTopY)
+	if !st.PlayerInside {
+		// No directions are accepted outside. Use that space for the way back,
+		// keeping the active countdown in the same place.
+		angle := math.Atan2(float64(st.Y-w.Player.Y), float64(st.X-w.Player.X))
+		dx, dy := float32(math.Cos(angle)), float32(math.Sin(angle))
+		x, y := w.Player.X-camX, w.Player.Y-camY
+		for _, sign := range []float32{-1, 1} {
+			x1, y1 := x+dx*21+sign*dy*8, y+dy*21-sign*dx*8
+			vector.StrokeLine(screen, x1, y1, x+32*dx, y+32*dy, 6, runInk, false)
+			vector.StrokeLine(screen, x1, y1, x+32*dx, y+32*dy, 3, runCoral, false)
+		}
+		panel.Y += (panel.H - 38) / 2
+		panel.H = 38
+		drawRunPanel(screen, panel, runPlum, runCoral)
+		drawWarningIcon(screen, px+15, panel.Y+13, runCoral)
+		r.drawTextColored(screen, "TORNA NEL CERCHIO!", int(px+29), int(panel.Y+5), runCream)
+		left, total := st.LifeTimer, st.MaxLifeTimer
+		if st.Combo.Active {
+			left, total = st.Combo.Timer, st.Combo.MaxTimer
+		}
+		drawRunMeter(screen, px+8, panel.Y+24, panelW-16, 7, left/max(.01, total), runCoral)
+		return
 	}
-
-	// FASE 2: Locked-in-Place Boarding Combo HUD (either integrated Pad or Compass around Bus Stop)
+	// Only mark incoming danger on the rim, leaving the glyphs clear.
+	defer r.drawIncomingMarks(screen, w, panel, camX, camY)
 	if st.Minigame.Completed && st.Combo.Active && !st.Combo.Completed {
-		hoverDir := r.resolveMouseHoverDir(padX, padY)
+		hoverDir := r.mouseHoverDir
 		targetDir := game.ActionNone
 		if st.Combo.ComboIndex >= 0 && st.Combo.ComboIndex < len(st.Combo.Sequence) {
 			targetDir = st.Combo.Sequence[st.Combo.ComboIndex]
 		}
 
-		if aroundStop && st.PlayerInside {
-			r.drawMouseCompass(screen, padX, padY, 26, hoverDir, targetDir)
-		}
-
-		border := actionTeal
-		if st.Combo.LastErrorFlash > 0 || st.Combo.StrictMode {
-			border = actionCoral
-		}
-		drawStopPanel(screen, px, py, panelW, panelH, border)
-
-		r.drawMouseLMBIcon(screen, px+8, py+4, 1.0)
-		r.drawTextColored(screen, "COMBO IMBARCO", int(px+26), int(py+4), actionCream)
-
-		for step := 0; step < 4; step++ {
-			kx := px + 10 + float32(step)*31
-			ky := py + 24
-			stepDir := st.Combo.Sequence[step]
-			boxCol := Premul(36, 36, 62, 185)
-			bdrCol := Premul(125, 138, 175, 200)
-			arrowCol := color.RGBA{215, 222, 240, 235}
-
-			if step < st.Combo.ComboIndex {
-				boxCol = Premul(18, 125, 85, 215)
-				bdrCol = colGreenNeon
-				arrowCol = color.RGBA{210, 255, 230, 255}
-			} else if step == st.Combo.ComboIndex {
-				if hoverDir == stepDir {
-					boxCol = Premul(0, 145, 148, 230)
-					bdrCol = colGold
-					arrowCol = color.RGBA{255, 248, 195, 255}
-				} else {
-					boxCol = Premul(140, 98, 16, 215)
-					bdrCol = colGold
-					arrowCol = color.RGBA{255, 255, 255, 255}
-				}
-				ky--
-			}
-			vector.DrawFilledRect(screen, kx, ky, 22, 21, boxCol, false)
-			vector.StrokeRect(screen, kx+0.5, ky+0.5, 21, 20, 1.4, bdrCol, false)
-			drawArrowIcon(screen, kx+11, ky+10.5, stepDir, arrowCol)
-		}
-
-		frac := clampF(st.Combo.Timer/st.Combo.MaxTimer, 0, 1)
-		barCol := actionTeal
-		if frac < 0.35 {
-			barCol = actionCoral
-		}
-		vector.DrawFilledRect(screen, px+10, py+56, 122, 4, Premul(20, 14, 28, 200), false)
-		vector.DrawFilledRect(screen, px+10, py+56, snapPixel(122*frac), 4, barCol, false)
-
-		if !aroundStop {
-			vector.DrawFilledRect(screen, px+142, py+6, 1, panelH-12, Premul(255, 255, 255, 45), false)
-			r.drawMouseCompass(screen, padX, padY, 18, hoverDir, targetDir)
-		}
+		drawBoardingSequence(screen, panel, &st.Combo, hoverDir)
+		r.drawMouseCompass(screen, w, hoverDir, targetDir)
 		return
 	}
 
-	// FASE 1: Locked-in-Place Semi-Transparent Minigame Box
+	// One-button minigames and the directional university route.
 	if !st.Minigame.Completed {
 		if st.Arch == game.ArchStudent {
-			hoverDir := r.resolveMouseHoverDir(padX, padY)
-			if aroundStop && st.PlayerInside {
-				r.drawMouseCompass(screen, padX, padY, 26, hoverDir, game.ActionNone)
-			}
-			drawStopPanel(screen, px, py, panelW, panelH, ac)
-			r.drawMouseLMBIcon(screen, px+8, py+3, 1.0)
-			r.drawTextColored(screen, "VAI ALL'ARRIVO", int(px+26), int(py+4), actionCream)
+			hoverDir := r.mouseHoverDir
+			DrawPixelFrame(screen, panel, runPlum, ac)
 			r.drawUniRoute(screen, px, py, &st.Minigame)
-			if !aroundStop {
-				vector.DrawFilledRect(screen, px+142, py+6, 1, panelH-12, Premul(255, 255, 255, 45), false)
-				r.drawMouseCompass(screen, padX, padY, 18, hoverDir, game.ActionNone)
-			}
+			r.drawMouseCompass(screen, w, hoverDir, game.ActionNone)
 			return
 		}
 
@@ -2405,16 +2270,25 @@ func (r *Renderer) drawDiegeticStopUI(screen *ebiten.Image, w *game.World, camX,
 		switch st.Arch {
 		case game.ArchEmo:
 			r.drawMouseLMBIcon(screen, px+8, py+3, 1.0)
-			r.drawTextColored(screen, "CLICK SX A TEMPO", int(px+28), int(py+4), actionCream)
+			label, tint := r.controlHint("CLIC A TEMPO", "[A] SUL VERDE"), actionCream
+			if st.Minigame.CueTime > 0 {
+				label = st.Minigame.Cue
+				tint = runCoral
+				if label == "A TEMPO!" {
+					tint = runTeal
+				}
+			}
+			r.drawTextColored(screen, label, int(px+28), int(py+4), tint)
 
 			barX, barY, barW, barH := px+10, py+26, panelW-20, float32(15)
 			innerX, innerY, innerW, innerH := barX+1, barY+1, barW-2, barH-2
 			vector.DrawFilledRect(screen, innerX, innerY, innerW, innerH, Premul(24, 14, 42, 190), false)
 			swW := float32(math.Round(float64(innerW * st.Minigame.BeatWindow * 2)))
 			swLeft := float32(math.Round(float64(innerX + (innerW-swW)*0.5)))
-			vector.DrawFilledRect(screen, swLeft, innerY, swW, innerH, Premul(46, 235, 130, 165), false)
+			vector.DrawFilledRect(screen, swLeft, innerY, swW, innerH, Premul(45, 238, 170, 190), false)
 			vector.StrokeRect(screen, barX+0.5, barY+0.5, barW-1, barH-1, 1.0, PremulColor(ac, 180), false)
 			nx := float32(math.Round(float64(clampF(innerX+st.Minigame.BeatCursor*innerW-1.5, innerX, innerX+innerW-3))))
+			vector.DrawFilledRect(screen, nx-2, barY-2, 7, barH+4, Premul(255, 87, 144, 115), false)
 			vector.DrawFilledRect(screen, nx, barY-2, 3, barH+4, actionCream, false)
 
 			inSweet := math.Abs(float64(st.Minigame.BeatCursor-0.5)) <= float64(st.Minigame.BeatWindow)
@@ -2430,7 +2304,12 @@ func (r *Renderer) drawDiegeticStopUI(screen *ebiten.Image, w *game.World, camX,
 
 		case game.ArchKawaii:
 			r.drawMouseLMBIcon(screen, px+7, py+3, 1.0)
-			r.drawTextColored(screen, "CLICK SX E SFIORA", int(px+26), int(py+4), actionCream)
+			label, tint := r.controlHint("TIENI PREMUTO", "TIENI PREMUTO A"), actionCream
+			if st.Minigame.CueTime > 0 {
+				label = st.Minigame.Cue
+				tint = runGold
+			}
+			r.drawTextColored(screen, label, int(px+26), int(py+4), tint)
 
 			cx, cy := px+panelW*0.5, py+48
 			vector.StrokeCircle(screen, cx, cy, 17, 3.5, Premul(60, 28, 52, 195), true)
@@ -2445,12 +2324,22 @@ func (r *Renderer) drawDiegeticStopUI(screen *ebiten.Image, w *game.World, camX,
 					3.5, colKawaii, true,
 				)
 			}
+			for _, side := range []float32{-1, 1} {
+				bob := float32(0)
+				if !r.Calm {
+					bob = float32(math.Sin(float64(r.tick*12))) * 3 * side
+				}
+				drawHeartIcon(screen, cx+side*40, cy+bob, runPink, st.Minigame.DanceCooldown > 0)
+				if st.Minigame.CueTime > 0 {
+					drawStarIcon(screen, cx+side*30, cy-11, 4, runGold)
+				}
+			}
 			value := fmt.Sprintf("%d%%", int(st.Minigame.Progress*100))
 			r.drawTextColored(screen, value, int(cx)-textPixelWidth(value, 1)/2, int(cy)-7, actionCream)
 
 		case game.ArchGyaru:
 			r.drawMouseLMBIcon(screen, px+10, py+3, 1.0)
-			r.drawTextColored(screen, "TIENI CLICK SX", int(px+30), int(py+4), actionCream)
+			r.drawTextColored(screen, r.controlHint("PREMI E RILASCIA", "PREMI E RILASCIA A"), int(px+30), int(py+4), actionCream)
 
 			barX, barY, barW, barH := px+18, py+24, float32(16), float32(46)
 			innerX, innerY, innerW, innerH := barX+1, barY+1, barW-2, barH-2
@@ -2469,25 +2358,57 @@ func (r *Renderer) drawDiegeticStopUI(screen *ebiten.Image, w *game.World, camX,
 			vector.DrawFilledRect(screen, progX+1, innerY+innerH-pH, progW-2, pH, colGyaru, false)
 			vector.StrokeRect(screen, progX+0.5, barY+0.5, progW-1, barH-1, 1.0, ac, false)
 
-			r.drawTextColored(screen, "CARICA", int(px+73), int(py+31), actionTeal)
+			hint, dir := "PREMI", game.ActionUp
+			if st.Minigame.BarCursor+st.Minigame.BarVel*.21 >= st.Minigame.SweetSpotPos {
+				hint = "LASCIA"
+				dir = game.ActionDown
+			}
+			r.drawTextColored(screen, hint, int(px+70), int(py+31), actionTeal)
+			drawArrowIcon(screen, px+119, py+38, dir, runCream)
 			r.drawScaledText(screen, fmt.Sprintf("%d%%", int(st.Minigame.Progress*100)), int(px+73), int(py+46), 1.5, actionCream, color.Transparent)
 		}
 	}
 }
 
-func (r *Renderer) drawPopups(screen *ebiten.Image, w *game.World, camX, camY float32) {
-	var shown [32]image.Rectangle
-	count := 0
-	if st := focusedStop(w); st != nil {
-		bounds := r.stopPanelRect(st)
-		if bounds.W > 0 {
-			shown[0] = image.Rect(int(bounds.X)-2, int(bounds.Y)-2, int(bounds.X+bounds.W)+2, int(bounds.Y+bounds.H)+3)
-			count++
+func (r *Renderer) drawIncomingMarks(d *ebiten.Image, w *game.World, box game.Rect, camX, camY float32) {
+	for i := 0; i < w.Bullets.Count; i++ {
+		b := &w.Bullets.Items[i]
+		dx, dy := w.Player.X-b.X, w.Player.Y-b.Y
+		if dx*b.VX+dy*b.VY <= 0 {
+			continue
+		}
+		cross := dx*b.VY - dy*b.VX
+		margin := b.Radius + 16
+		if cross*cross > margin*margin*(b.VX*b.VX+b.VY*b.VY) {
+			continue
+		}
+		if x, y, ok := panelExit(box, b.X-camX, b.Y-camY, b.VX, b.VY); ok {
+			vector.DrawFilledRect(d, x-3, y-3, 6, 6, runInk, false)
+			vector.DrawFilledRect(d, x-2, y-2, 4, 4, runCoral, false)
+			vector.DrawFilledRect(d, x-1, y-1, 2, 2, runCream, false)
 		}
 	}
+}
+
+func (r *Renderer) drawPopups(screen *ebiten.Image, w *game.World, camX, camY float32) {
+	var shown [10]image.Rectangle
+	areas := r.actionAreas(w)
+	shown[0], shown[1] = areas.panel, areas.focus
+	count := 2
+	// Keep popups off the player even when the compass is clamped near an edge.
+	x, y := int(w.Player.X-camX), int(w.Player.Y-camY)
+	shown[count] = image.Rect(x-20, y-25, x+20, y+24)
+	count++
+	limit := len(shown)
+	if !areas.panel.Empty() {
+		limit = count + 2
+	}
 	top := int(w.StopSafeTopY()) + 3
-	for i := len(w.Popups) - 1; i >= 0 && count < len(shown); i-- {
+	for i := len(w.Popups) - 1; i >= 0 && count < limit; i-- {
 		p := w.Popups[i]
+		if !areas.panel.Empty() && (p.Kind == 3 || p.Text == "PERFECT DROP!") {
+			continue
+		}
 		x, y := int(p.X-camX), int(p.Y-camY)
 		if x < -16 || x > game.ScreenWidth+16 || y < top-12 || y >= game.ScreenHeight-53 {
 			continue
@@ -2511,14 +2432,14 @@ func (r *Renderer) drawPopups(screen *ebiten.Image, w *game.World, camX, camY fl
 		txt := sanitizePopupText(p.Text)
 		width := textPixelWidth(txt, 1)
 		x = min(max(x-width/2, 5), game.ScreenWidth-width-5)
-		y = max(y, top)
+		y = min(max(y, top), game.ScreenHeight-66)
 		var rect image.Rectangle
 		for y >= top {
-			rect = image.Rect(x-2, y, x+width+2, y+12)
+			rect = image.Rect(x-4, y, x+width+4, y+15)
 			nextY := y
 			for _, previous := range shown[:count] {
 				if rect.Overlaps(previous) {
-					nextY = min(nextY, previous.Min.Y-14)
+					nextY = min(nextY, previous.Min.Y-16)
 				}
 			}
 			if nextY == y {
@@ -2532,6 +2453,7 @@ func (r *Renderer) drawPopups(screen *ebiten.Image, w *game.World, camX, camY fl
 		shown[count] = rect
 		count++
 		fade := uint8(255 * clampF(p.Life/0.22, 0, 1))
+		vector.DrawFilledRect(screen, float32(rect.Min.X), float32(rect.Min.Y+1), float32(rect.Dx()), 14, PremulColor(runInk, uint8(int(fade)*4/5)), false)
 		r.drawScaledText(screen, txt, x, rect.Min.Y, 1, PremulColor(c, fade), PremulColor(colOutline, fade))
 	}
 }
@@ -2570,7 +2492,7 @@ func (r *Renderer) drawAtmosphereOverlays(screen *ebiten.Image, w *game.World) {
 		vector.StrokeRect(screen, 2, 2, game.ScreenWidth-4, game.ScreenHeight-4, 4, Premul(0, 245, 212, 150), false)
 		vector.DrawFilledRect(screen, 0, 0, game.ScreenWidth, game.ScreenHeight, Premul(45, 20, 105, 40), false)
 	}
-	if r.damageFlashTimer > 0 {
+	if !r.Calm && r.damageFlashTimer > 0 {
 		df := clampF(r.damageFlashTimer/0.28, 0, 1)
 		vector.StrokeRect(screen, 2, 2, game.ScreenWidth-4, game.ScreenHeight-4, 6, Premul(255, 45, 75, uint8(170*df)), false)
 	}
@@ -2584,4 +2506,11 @@ func clampF(v, lo, hi float32) float32 {
 		return hi
 	}
 	return v
+}
+
+func idlePose(t float32) int {
+	if int(t*12)%43 == 42 {
+		return 2
+	}
+	return int(t*2) % 2
 }

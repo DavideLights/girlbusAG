@@ -44,6 +44,7 @@ type PoliceHazard struct {
 
 // PoliceSystem manages GTA-style Wanted Stars (0..5★), multipliers, patrols, cruisers, hazards, and the 5★ chopper.
 type PoliceSystem struct {
+	Campus         bool
 	Stars          int
 	HeatDecayTimer float32
 	SpawnTimer     float32
@@ -183,7 +184,12 @@ func (ps *PoliceSystem) Update(dt, timeScale float32, playerX, playerY float32, 
 		if ps.BossFightMode {
 			ps.SpawnTimer *= 1.6
 		}
-		sx, sy := randomEdgePos(rng)
+		var sx, sy float32
+		if ps.Campus {
+			sx, sy = float32(192+384*rng.Intn(3)), 36
+		} else {
+			sx, sy = randomEdgePos(rng)
+		}
 		ps.Officers = append(ps.Officers, PoliceOfficer{
 			ID:         ps.nextOfficerID,
 			X:          sx,

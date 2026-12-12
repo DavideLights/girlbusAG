@@ -331,6 +331,9 @@ func (r *Renderer) drawGroundShadows(dst *ebiten.Image, w *game.World, camX, cam
 			cx := px + pr.W*0.5 + 5
 			cy := pr.SortY - camY - 4
 			vector.DrawFilledCircle(dst, cx, cy, 16, sh, true)
+		case game.PropFlorist, game.PropRadio, game.PropGranita, game.PropBooks:
+			vector.DrawFilledRect(dst, px+9, py+56, 84, 11, sh, false)
+			vector.DrawFilledRect(dst, px+18, py+67, 80, 4, sh, false)
 		case game.PropTreeLush:
 			cx := px + pr.W*0.5 + 7
 			cy := pr.SortY - camY - 2
@@ -495,7 +498,7 @@ func (r *Renderer) drawDistrictLighting(dst *ebiten.Image, w *game.World, camX, 
 			r.drawAdditiveBeam(dst, lx, ly+26, 14, 7, brightenLightColor(c, 0.30), 0.11*intensity*flicker)
 
 		case game.LightSlotMachine:
-			pulse := float32(0.91 + 0.09*math.Sin(float64(r.tick*3.3+l.X*0.03))) * bpmPulse
+			pulse := float32(0.91+0.09*math.Sin(float64(r.tick*3.3+l.X*0.03))) * bpmPulse
 			r.drawAdditiveBeam(dst, lx, ly+19, l.Radius*0.52, l.Radius*0.25, color.RGBA{255, 89, 169, 255}, 0.21*intensity*pulse)
 			r.drawAdditiveBeam(dst, lx, ly-7, 25, 15, c, 0.22*intensity*pulse)
 			r.drawAdditiveBeam(dst, lx, ly+28, 15, 7, color.RGBA{255, 120, 190, 255}, 0.10*intensity*pulse)
@@ -581,8 +584,8 @@ func (r *Renderer) drawBlackoutOverlay(dst *ebiten.Image, w *game.World, camX, c
 	if w.Boss.Active {
 		bx, by := w.Boss.X-camX, w.Boss.Y-camY
 		pulse := float32(0.88 + 0.12*math.Sin(float64(r.tick*6.5)))
-		r.drawAdditiveGlow(dst, bx, by, 108, colKawaii, 0.36*pulse)
-		r.drawAdditiveGlow(dst, bx, by, 54, colGold, 0.28*pulse)
+		r.drawAdditiveGlow(dst, bx, by, 108, colKawaii, 0.16*pulse)
+		r.drawAdditiveGlow(dst, bx, by, 54, colGold, 0.08*pulse)
 	}
 
 	// Patrol officers, rushing cruisers, and 5* chopper searchlight.
@@ -699,9 +702,9 @@ func (r *Renderer) drawLightingPass(dst *ebiten.Image, w *game.World, camX, camY
 	if w.Boss.Active {
 		bx, by := w.Boss.X-camX, w.Boss.Y-camY
 		pulse := float32(0.84 + 0.16*math.Sin(float64(r.tick*6.5)))
-		r.drawAdditiveGlow(dst, bx, by, 72, colKawaii, 0.34*pulse)
-		r.drawAdditiveBeam(dst, bx, by+14, 58, 30, colRedAlert, 0.28*pulse)
-		r.drawAdditiveGlow(dst, bx, by, 34, colGold, 0.30*pulse)
+		r.drawAdditiveGlow(dst, bx, by, 72, colKawaii, 0.15*pulse)
+		r.drawAdditiveBeam(dst, bx, by+14, 58, 30, colRedAlert, 0.12*pulse)
+		r.drawAdditiveGlow(dst, bx, by, 34, colGold, 0.07*pulse)
 	}
 
 	// 6. Alfredo Subtle Focus Ring, Dash Trail Glow, Chronos Aura & Heal Flash Burst
@@ -818,7 +821,7 @@ func (r *Renderer) drawLightingPass(dst *ebiten.Image, w *game.World, camX, camY
 	}
 
 	// 10. Transient Combat Dynamic Light Flashes (Perfect Drop, Dash-Parry, Boss Break, Pickups)
-	for i := 0; i < r.fxFlashCount; i++ {
+	for i := 0; !r.Calm && i < r.fxFlashCount; i++ {
 		f := &r.fxFlashes[i]
 		fx, fy := f.x-camX, f.y-camY
 		fade := clampF(f.life/f.maxLife, 0, 1)

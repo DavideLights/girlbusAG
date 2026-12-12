@@ -4,6 +4,8 @@
 
 ---
 
+Per lo stato attuale del gioco, i comandi della R8 e le prossime linee consulta il [documento di contesto](CHECKPOINT-LINEA01.md). Le revisioni precedenti restano documentate qui per seguire l’evoluzione del design.
+
 ## 1. Visione, Protagonista & Controlli ("The Katana-Bonk Fusion")
 
 ### 1.1 Chi Controlliamo e Come si Muove

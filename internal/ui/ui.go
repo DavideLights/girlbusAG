@@ -24,6 +24,7 @@ const (
 	SceneChallenges
 	SceneGameOver
 	SceneVictory
+	SceneRoutes
 )
 
 // Action communicates state transitions or audio/save triggers from UI to main.go.
@@ -32,6 +33,8 @@ type Action int
 const (
 	ActionNone Action = iota
 	ActionStartNormal
+	ActionStartCampus
+	ActionCampusLab
 	ActionStartTutorial
 	ActionStartBossRush
 	ActionResume
@@ -48,38 +51,49 @@ const (
 
 // Result summarizes what happened during Manager.Update this frame.
 type Result struct {
-	Action  Action
-	PlaySFX bool
+	Action       Action
+	PracticeSlot int // 1..4 for direct practice, 0 opens the training room
+	PlaySFX      bool
+	Arrival      bool
 }
 
 // Manager handles all game menus, visual tutorial, options, challenges/skins, and end-of-run overlays.
 type Manager struct {
-	Scene          Scene
-	ReturnScene    Scene
-	SelectedIdx    int
-	TutorialTab    int
-	ChallengePage  int
-	NewRecord      bool
-	RunUnlocks     []meta.ChallengeDef
-	LastWorldStats RunSummary
-	isWasm         bool
-	pointerX       float32
-	pointerY       float32
-	usingPointer   bool
-	entryTicks     int
-	entryLayer     *ebiten.Image
-	titleArt       *ebiten.Image
-	mapIndex       int
-	mapPrevious    int
-	mapSlide       int
-	mapDirection   int
-	mapPreviews    [titleMapCount]*ebiten.Image
-	mapViewport    *ebiten.Image
-	volumeDrag     int
+	showStats             bool
+	confirmExit           int
+	capturing, invalidKey bool
+	Scene                 Scene
+	ReturnScene           Scene
+	SelectedIdx           int
+	TutorialTab           int
+	ChallengePage         int
+	NewRecord             bool
+	RunUnlocks            []meta.ChallengeDef
+	LastWorldStats        RunSummary
+	isWasm                bool
+	pointerX              float32
+	pointerY              float32
+	usingPointer          bool
+	entryTicks            int
+	entryLayer            *ebiten.Image
+	titleArt              *ebiten.Image
+	icons                 [iconCount]*ebiten.Image
+	line, guideLine       int
+	labFromGuide          bool
+	labGuideTab           int
+	skyline               *ebiten.Image
+	titleTime             int
+	atlas                 *ebiten.Image
+	mapPreviews           [titleMapCount]*ebiten.Image
+	trip                  routeTrip
+	volumeDrag            int
 }
 
 // RunSummary captures end-of-run stats, build loadout, and seed for GameOver and Victory screens.
 type RunSummary struct {
+	RecordID        string
+	TrialTime       float32
+	Campus          bool
 	Score           int
 	RunTime         float32
 	GirlsBoarded    int
@@ -108,20 +122,28 @@ func NewManager() *Manager {
 
 // OpenScene switches to targetScene and remembers returnTo when applicable.
 func (m *Manager) OpenScene(targetScene, returnTo Scene) {
+	m.capturing = false
+	m.invalidKey = false
+	m.confirmExit = 0
 	m.Scene = targetScene
 	m.ReturnScene = returnTo
 	m.SelectedIdx = 0
 	m.entryTicks = 0
 	m.usingPointer = false
 	m.volumeDrag = 0
+	if targetScene == SceneTitle {
+		m.trip = routeTrip{}
+	}
 	if targetScene == SceneTutorial {
 		m.TutorialTab = 0
+		m.guideLine = m.line
 	}
 }
 
 // SetEndRun displays GameOver or Victory with recorded summary, record flag, and newly unlocked challenges.
 func (m *Manager) SetEndRun(victory bool, w *game.World, newRecord bool, unlocks []meta.ChallengeDef) {
 	m.LastWorldStats = RunSummary{
+		RecordID: w.RecordID(), TrialTime: w.TrialTime, Campus: w.IsCampus(),
 		Score:           w.Score,
 		RunTime:         w.RunTime,
 		GirlsBoarded:    w.GirlsBoarded,
@@ -154,11 +176,19 @@ func (m *Manager) SetEndRun(victory bool, w *game.World, newRecord bool, unlocks
 // Update processes mouse hover/click and WASD/Gamepad menu navigation across all scenes.
 func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 	res := Result{}
+	if m.HomeBackground() && !save.Settings.Calm {
+		m.titleTime++
+	}
 	if m.entryTicks < menuEntryDuration {
 		m.entryTicks++
 	}
-	if m.mapSlide > 0 {
-		m.mapSlide--
+	// Enter while inspecting a different stop must not launch the parked line.
+	if m.Scene == SceneRoutes && (mi.Confirm || mi.Lab) && m.usingPointer {
+		if i := stationAt(mi.MouseX, mi.MouseY); i >= 0 && i != m.trip.target {
+			mi.MouseLeftJustPressed = true
+			mi.Confirm = false
+			mi.Lab = false
+		}
 	}
 	pointerMoved := mi.MouseX != m.pointerX || mi.MouseY != m.pointerY
 	m.pointerX, m.pointerY = mi.MouseX, mi.MouseY
@@ -173,52 +203,67 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 	pointerSelect := m.usingPointer && (pointerMoved || mi.MouseLeftJustPressed)
 
 	switch m.Scene {
+	case SceneRoutes:
+		return m.updateRouteMap(mi, save.Settings.Calm)
 	case SceneTitle:
-		if m.browseTitleMaps(mi) {
+		count := len(homeLabels)
+		if m.isWasm {
+			count--
+		}
+		if mi.Left || mi.Right || mi.Up || mi.Down {
+			delta := 1
+			if mi.Up || mi.Left {
+				delta = -1
+			}
+			if mi.Left || mi.Right {
+				count = homeExit
+			}
+			m.SelectedIdx = (m.SelectedIdx + count + delta) % count
 			return Result{PlaySFX: true}
 		}
-		maxItems := 7
-		if m.isWasm {
-			maxItems = 6
+		if pointerSelect && linePanel.Contains(mi.MouseX, mi.MouseY) {
+			m.SelectedIdx = homeMap
+			mi.Confirm = mi.MouseLeftJustPressed || mi.Confirm
+		} else {
+			m.selectButton(&mi, pointerSelect, count, titleButtonRect)
 		}
-		if mi.Up {
-			m.SelectedIdx = (m.SelectedIdx + maxItems - 1) % maxItems
-			res.PlaySFX = true
-		} else if mi.Down {
-			m.SelectedIdx = (m.SelectedIdx + 1) % maxItems
-			res.PlaySFX = true
+		if !mi.Confirm {
+			return res
 		}
-
-		m.selectButton(&mi, pointerSelect, maxItems, titleButtonRect)
-
-		if mi.Confirm {
-			res.PlaySFX = true
-			switch m.SelectedIdx {
-			case 0:
-				if m.titleMapPlayable() {
-					res.Action = ActionStartNormal
-				}
-			case 1:
-				m.OpenScene(SceneTutorial, SceneTitle)
-			case 2:
-				if m.titleMapPlayable() && save.Profile.IsBossRushUnlocked() {
-					res.Action = ActionStartBossRush
-				}
-			case 3:
-				m.OpenScene(SceneChallenges, SceneTitle)
-			case 4:
-				m.OpenScene(SceneOptions, SceneTitle)
-			case 5:
-				m.OpenScene(SceneControls, SceneTitle)
-			case 6:
-				if !m.isWasm {
-					res.Action = ActionQuit
-				}
+		res.PlaySFX = true
+		switch m.SelectedIdx {
+		case homePlay:
+			res.Action = m.lineAction()
+		case homeMap:
+			m.openRouteMap(save.Settings.Calm)
+		case homeGuide:
+			m.OpenScene(SceneTutorial, SceneTitle)
+		case homeAwards:
+			m.OpenScene(SceneChallenges, SceneTitle)
+		case homeBoss:
+			if save.Profile.IsBossRushUnlocked() {
+				res.Action = ActionStartBossRush
+			}
+		case homeOptions:
+			m.OpenScene(SceneOptions, SceneTitle)
+		case homeControls:
+			m.OpenScene(SceneControls, SceneTitle)
+		case homeExit:
+			if !m.isWasm {
+				res.Action = ActionQuit
 			}
 		}
-
 	case ScenePaused:
+		if mi.Left || mi.Right || (mi.MouseLeftJustPressed && mapToggleRect().Contains(mi.MouseX, mi.MouseY)) {
+			m.showStats = !m.showStats
+			m.confirmExit = 0
+			return Result{PlaySFX: true}
+		}
 		const maxItems = 5
+		if mi.Back && m.confirmExit != 0 {
+			m.confirmExit = 0
+			return Result{PlaySFX: true}
+		}
 		if mi.Back {
 			res.Action = ActionResume
 			res.PlaySFX = true
@@ -233,6 +278,13 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 		}
 
 		m.selectButton(&mi, pointerSelect, maxItems, pauseButtonRect)
+		if m.confirmExit != m.SelectedIdx {
+			m.confirmExit = 0
+		}
+		if mi.Confirm && (m.SelectedIdx == 1 || m.SelectedIdx == 4) && m.confirmExit == 0 {
+			m.confirmExit = m.SelectedIdx
+			return Result{PlaySFX: true}
+		}
 
 		if mi.Confirm {
 			res.PlaySFX = true
@@ -242,7 +294,7 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 			case 1:
 				res.Action = ActionRestart
 			case 2:
-				m.OpenScene(SceneTutorial, ScenePlaying)
+				m.OpenScene(SceneTutorial, ScenePaused)
 			case 3:
 				m.OpenScene(SceneOptions, ScenePaused)
 			case 4:
@@ -251,8 +303,38 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 		}
 
 	case SceneTutorial:
+		practice := ActionStartTutorial
+		if m.ReturnScene == SceneTitle {
+			if mi.Lab || mi.MouseLeftJustPressed && (guideLineRect(0).Contains(mi.MouseX, mi.MouseY) || guideLineRect(1).Contains(mi.MouseX, mi.MouseY)) {
+				if mi.Lab {
+					m.guideLine = 1 - m.guideLine
+				} else if guideLineRect(0).Contains(mi.MouseX, mi.MouseY) {
+					m.guideLine = 0
+				} else {
+					m.guideLine = 1
+				}
+				return Result{PlaySFX: true}
+			}
+			if m.guideLine == titleMapCampus {
+				practice = ActionCampusLab
+			}
+			if m.TutorialTab == 1 && !mi.Back {
+				for i := 0; i < 4; i++ {
+					if mi.PracticeSlot == i+1 || mi.MouseLeftJustPressed && guideCardRect(i).Contains(mi.MouseX, mi.MouseY) {
+						return Result{Action: practice, PracticeSlot: i + 1, PlaySFX: true}
+					}
+				}
+			}
+		}
+		back := ActionBack
+		if m.ReturnScene != SceneTitle {
+			practice = ActionResume
+		}
+		if m.ReturnScene == ScenePlaying {
+			back = ActionResume
+		}
 		if mi.Back {
-			res.Action = ActionBack
+			res.Action = back
 			res.PlaySFX = true
 			return res
 		}
@@ -273,12 +355,10 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 		if mi.Confirm {
 			res.PlaySFX = true
 			switch m.SelectedIdx {
-			case 0:
-				m.SelectedIdx = 1
-			case 1:
-				res.Action = ActionStartTutorial
+			case 0, 1:
+				res.Action = practice
 			case 2:
-				res.Action = ActionBack
+				res.Action = back
 			}
 		}
 
@@ -301,19 +381,19 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 				return res
 			}
 			if tutorialPracticeRect().Contains(mi.MouseX, mi.MouseY) {
-				res.Action = ActionStartTutorial
+				res.Action = practice
 				res.PlaySFX = true
 				return res
 			}
 			if tutorialBackRect().Contains(mi.MouseX, mi.MouseY) {
-				res.Action = ActionBack
+				res.Action = back
 				res.PlaySFX = true
 				return res
 			}
 		}
 
 	case SceneOptions:
-		const maxItems = 10
+		const maxItems = 14
 		if mi.Back {
 			res.Action = ActionBack
 			res.PlaySFX = true
@@ -339,7 +419,7 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 			if !mi.MouseLeftJustPressed {
 				continue
 			}
-			if i == 9 {
+			if i == 13 {
 				return Result{Action: ActionBack, PlaySFX: true}
 			}
 			if i >= 1 && i <= 3 {
@@ -368,7 +448,7 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 		delta := 0
 		if mi.Left {
 			delta = -1
-		} else if mi.Right || (mi.Confirm && m.SelectedIdx != 9) {
+		} else if mi.Right || (mi.Confirm && m.SelectedIdx != 13) {
 			delta = 1
 		}
 
@@ -395,11 +475,23 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 			case 7:
 				save.Settings.ChronosToggle = !save.Settings.ChronosToggle
 				changed = true
+			case 9:
+				save.Settings.Calm = !save.Settings.Calm
+				changed = true
+			case 10:
+				save.Settings.HitMarker = !save.Settings.HitMarker
+				changed = true
+			case 11:
+				save.Settings.Pace = (save.Settings.Pace + delta + 3) % 3
+				changed = true
+			case 12:
+				save.Settings.Deadzone = (save.Settings.Deadzone + delta + 3) % 3
+				changed = true
 			case 8:
-				save.Settings.DirInputMode = (save.Settings.DirInputMode + 1) % 2
+				save.Settings.CyclePanel(delta)
 				changed = true
 			}
-		} else if mi.Confirm && m.SelectedIdx == 9 {
+		} else if mi.Confirm && m.SelectedIdx == 13 {
 			res.Action = ActionBack
 			res.PlaySFX = true
 			return res
@@ -411,12 +503,46 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 		}
 
 	case SceneControls:
-		backRect := controlsBackRect()
-		if mi.Back || mi.Confirm || (mi.MouseLeftJustPressed && backRect.Contains(mi.MouseX, mi.MouseY)) {
-			res.Action = ActionBack
-			res.PlaySFX = true
+		if m.capturing {
+			if mi.Back {
+				m.capturing = false
+				m.invalidKey = false
+				return res
+			}
+			if key, ok := input.CaptureKey(); ok {
+				if input.Rebind(&save.Settings.Keys, m.SelectedIdx, key) {
+					m.capturing = false
+					m.invalidKey = false
+					return Result{Action: ActionSettingsChanged, PlaySFX: true}
+				}
+				m.invalidKey = true
+			}
+			return res
 		}
-
+		if mi.Up {
+			m.SelectedIdx = (m.SelectedIdx + 11) % 12
+		}
+		if mi.Down {
+			m.SelectedIdx = (m.SelectedIdx + 1) % 12
+		}
+		if mi.Left || mi.Right {
+			if m.SelectedIdx < 10 {
+				m.SelectedIdx = (m.SelectedIdx + 5) % 10
+			} else {
+				m.SelectedIdx = 21 - m.SelectedIdx
+			}
+		}
+		m.selectButton(&mi, pointerSelect, 12, bindingRect)
+		if mi.Back || mi.Confirm && m.SelectedIdx == 11 {
+			return Result{Action: ActionBack, PlaySFX: true}
+		}
+		if mi.Confirm {
+			if m.SelectedIdx == 10 {
+				save.Settings.Keys = [10]string{}
+				return Result{Action: ActionSettingsChanged, PlaySFX: true}
+			}
+			m.capturing = true
+		}
 	case SceneChallenges:
 		if mi.Back {
 			res.Action = ActionBack
@@ -461,7 +587,7 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 				m.ChallengePage = 1
 				res.PlaySFX = true
 			} else if skinPBtn.Contains(mi.MouseX, mi.MouseY) {
-				cyclePlayerSkin(save)
+				cyclePlayerSkin(save, 1)
 				res.PlaySFX = true
 				res.Action = ActionSettingsChanged
 			} else if skinBBtn.Contains(mi.MouseX, mi.MouseY) {
@@ -469,7 +595,7 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 				res.PlaySFX = true
 				res.Action = ActionSettingsChanged
 			} else if titleBtn.Contains(mi.MouseX, mi.MouseY) {
-				cycleProfileTitle(save)
+				cycleProfileTitle(save, 1)
 				res.PlaySFX = true
 				res.Action = ActionSettingsChanged
 			} else if backBtn.Contains(mi.MouseX, mi.MouseY) {
@@ -478,15 +604,19 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 			}
 		} else if mi.Left || mi.Right {
 			res.PlaySFX = true
+			direction := 1
+			if mi.Left {
+				direction = -1
+			}
 			switch m.SelectedIdx {
 			case 0:
-				cyclePlayerSkin(save)
+				cyclePlayerSkin(save, direction)
 				res.Action = ActionSettingsChanged
 			case 1:
 				cycleBusSkin(save)
 				res.Action = ActionSettingsChanged
 			case 2:
-				cycleProfileTitle(save)
+				cycleProfileTitle(save, direction)
 				res.Action = ActionSettingsChanged
 			default:
 				m.ChallengePage = (m.ChallengePage + 1) % 2
@@ -495,13 +625,13 @@ func (m *Manager) Update(mi input.MenuInput, save *meta.SaveData) Result {
 			res.PlaySFX = true
 			switch m.SelectedIdx {
 			case 0:
-				cyclePlayerSkin(save)
+				cyclePlayerSkin(save, 1)
 				res.Action = ActionSettingsChanged
 			case 1:
 				cycleBusSkin(save)
 				res.Action = ActionSettingsChanged
 			case 2:
-				cycleProfileTitle(save)
+				cycleProfileTitle(save, 1)
 				res.Action = ActionSettingsChanged
 			case 3:
 				res.Action = ActionBack
@@ -572,9 +702,9 @@ func optionVolume(s *meta.Settings, row int) *float64 {
 	return [...]*float64{&s.MasterVol, &s.MusicVol, &s.SFXVol}[row-1]
 }
 
-func cyclePlayerSkin(save *meta.SaveData) {
+func cyclePlayerSkin(save *meta.SaveData, direction int) {
 	for step := 1; step <= meta.PlayerSkinCount; step++ {
-		cand := (save.Profile.SelectedPlayerSkin + step) % meta.PlayerSkinCount
+		cand := (save.Profile.SelectedPlayerSkin + meta.PlayerSkinCount + direction*step) % meta.PlayerSkinCount
 		if save.Profile.IsPlayerSkinUnlocked(cand) {
 			save.Profile.SelectedPlayerSkin = cand
 			return
@@ -592,7 +722,7 @@ func cycleBusSkin(save *meta.SaveData) {
 	}
 }
 
-func cycleProfileTitle(save *meta.SaveData) {
+func cycleProfileTitle(save *meta.SaveData, direction int) {
 	titles := save.Profile.UnlockedTitles()
 	if len(titles) == 0 {
 		save.Profile.SelectedTitle = ""
@@ -605,7 +735,7 @@ func cycleProfileTitle(save *meta.SaveData) {
 			break
 		}
 	}
-	save.Profile.SelectedTitle = titles[(curIdx+1)%len(titles)]
+	save.Profile.SelectedTitle = titles[(curIdx+direction+len(titles))%len(titles)]
 }
 
 // Draw renders the active UI overlay directly onto the razor-sharp 640x360 screen.
@@ -613,7 +743,10 @@ func (m *Manager) Draw(dst *ebiten.Image, r *render.Renderer, save *meta.SaveDat
 	if m.Scene == ScenePlaying {
 		return
 	}
-	if m.entryTicks >= menuEntryDuration {
+	if m.HomeBackground() {
+		m.drawSkyline(dst, r, save)
+	}
+	if m.entryTicks >= menuEntryDuration || save.Settings.Calm {
 		m.drawScene(dst, r, save, w, mx, my)
 		return
 	}
@@ -630,13 +763,16 @@ func (m *Manager) Draw(dst *ebiten.Image, r *render.Renderer, save *meta.SaveDat
 }
 
 func (m *Manager) drawScene(dst *ebiten.Image, r *render.Renderer, save *meta.SaveData, w *game.World, mx, my float32) {
+
 	switch m.Scene {
+	case SceneRoutes:
+		m.drawRouteMap(dst, r, save)
 	case SceneTitle:
 		m.drawTitle(dst, r, save, mx, my)
 	case ScenePaused:
 		m.drawPaused(dst, r, w, mx, my)
 	case SceneTutorial:
-		m.drawTutorial(dst, r, mx, my)
+		m.drawTutorial(dst, r, mx, my, m.ReturnScene == SceneTitle && m.guideLine == titleMapCampus || w != nil && w.IsCampus() && m.ReturnScene == ScenePaused)
 	case SceneOptions:
 		m.drawOptions(dst, r, save, mx, my)
 	case SceneControls:
@@ -669,3 +805,46 @@ func clamp01F64(v float64) float64 {
 	}
 	return v
 }
+
+func (m *Manager) lineAction() Action {
+	if m.line == titleMapCampus {
+		return ActionStartCampus
+	}
+	return ActionStartNormal
+}
+
+// Return to the same tutorial page when practice was opened from the guide.
+func (m *Manager) BeginLab() {
+	m.labFromGuide = m.Scene == SceneTutorial
+	m.labGuideTab = m.TutorialTab
+}
+func (m *Manager) LeaveLab() {
+	if m.labFromGuide {
+		m.OpenScene(SceneTutorial, SceneTitle)
+		m.guideLine = titleMapCampus
+		m.TutorialTab = m.labGuideTab
+	} else {
+		m.OpenScene(SceneRoutes, SceneTitle)
+	}
+}
+
+func (m *Manager) HomeBackground() bool {
+	switch m.Scene {
+	case SceneTitle, SceneRoutes:
+		return true
+	case SceneOptions, SceneChallenges, SceneControls, SceneTutorial:
+		return m.ReturnScene == SceneTitle
+	}
+	return false
+}
+
+func (m *Manager) RestoreLine(id string) {
+	m.line = titleMapCity
+	for i, l := range game.Lines {
+		if id == l.ID {
+			m.line = i
+			break
+		}
+	}
+}
+func (m *Manager) SelectedLine() string { return game.Lines[m.line].ID }

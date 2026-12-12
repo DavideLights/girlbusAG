@@ -9,10 +9,10 @@ const (
 	FilterVHS     = 2
 )
 
-// Directional mouse input mode constants for Pragmata & Boarding Combo.
+// Keep the saved side preference for players switching back to lateral panels.
 const (
-	DirModePadBox     = 0 // Locked pad inside box (clickable inside pad & outside box)
-	DirModeAroundStop = 1 // 4-way compass around Bus Stop circle outside box
+	DirModeRight = 0
+	DirModeLeft  = 1
 )
 
 // Player skin constants.
@@ -34,28 +34,54 @@ const (
 
 // Settings holds persisted audio, display, shader, and control options.
 type Settings struct {
-	FilterMode    int     `json:"filter_mode"`
-	MasterVol     float64 `json:"master_vol"`
-	MusicVol      float64 `json:"music_vol"`
-	SFXVol        float64 `json:"sfx_vol"`
-	Fullscreen    bool    `json:"fullscreen"`
-	ScreenShake   bool    `json:"screen_shake"`
-	ShowFPS       bool    `json:"show_fps"`
-	ChronosToggle bool    `json:"chronos_toggle"`
-	DirInputMode  int     `json:"dir_input_mode"`
+	Keys          [10]string `json:"keys"`
+	Calm          bool       `json:"calm"`
+	HitMarker     bool       `json:"hit_marker"`
+	Pace          int        `json:"pace"`
+	Deadzone      int        `json:"deadzone"`
+	FilterMode    int        `json:"filter_mode"`
+	MasterVol     float64    `json:"master_vol"`
+	MusicVol      float64    `json:"music_vol"`
+	SFXVol        float64    `json:"sfx_vol"`
+	Fullscreen    bool       `json:"fullscreen"`
+	ScreenShake   bool       `json:"screen_shake"`
+	ShowFPS       bool       `json:"show_fps"`
+	ChronosToggle bool       `json:"chronos_toggle"`
+	SidePanel     bool       `json:"side_panel"`
+	DirInputMode  int        `json:"dir_input_mode"`
+}
+
+// PanelPosition keeps existing profiles on the new close layout until they
+// explicitly select one of the side positions.
+func (s Settings) PanelPosition() int {
+	if !s.SidePanel {
+		return 0
+	}
+	return 1 + s.DirInputMode
+}
+
+func (s *Settings) CyclePanel(delta int) {
+	next := (s.PanelPosition() + delta + 3) % 3
+	s.SidePanel = next != 0
+	if s.SidePanel {
+		s.DirInputMode = next - 1
+	}
 }
 
 // Profile holds persisted player progression, stats, and cosmetic selections.
 type Profile struct {
-	BestScore          int             `json:"best_score"`
-	BestTimeSec        int             `json:"best_time_sec"`
-	TotalRuns          int             `json:"total_runs"`
-	TotalGirlsBoarded  int             `json:"total_girls_boarded"`
-	BossDefeatedMask   uint8           `json:"boss_defeated_mask"`
-	UnlockedChallenges map[string]bool `json:"unlocked_challenges"`
-	SelectedPlayerSkin int             `json:"selected_player_skin"`
-	SelectedBusSkin    int             `json:"selected_bus_skin"`
-	SelectedTitle      string          `json:"selected_title"`
+	LastLine           string                `json:"last_line,omitempty"`
+	Records            map[string]LineRecord `json:"records,omitempty"`
+	Practice           [4]int                `json:"practice,omitempty"`
+	BestScore          int                   `json:"best_score"`
+	BestTimeSec        int                   `json:"best_time_sec"`
+	TotalRuns          int                   `json:"total_runs"`
+	TotalGirlsBoarded  int                   `json:"total_girls_boarded"`
+	BossDefeatedMask   uint8                 `json:"boss_defeated_mask"`
+	UnlockedChallenges map[string]bool       `json:"unlocked_challenges"`
+	SelectedPlayerSkin int                   `json:"selected_player_skin"`
+	SelectedBusSkin    int                   `json:"selected_bus_skin"`
+	SelectedTitle      string                `json:"selected_title"`
 }
 
 // SaveData is the root persisted save payload.
@@ -76,7 +102,7 @@ func DefaultSaveData() SaveData {
 			ScreenShake:   true,
 			ShowFPS:       false,
 			ChronosToggle: false,
-			DirInputMode:  DirModePadBox,
+			DirInputMode:  DirModeRight,
 		},
 		Profile: Profile{
 			UnlockedChallenges: make(map[string]bool),
@@ -98,15 +124,18 @@ func clamp01(v float64) float64 {
 
 // Normalize clamps settings, ensures non-nil maps, and validates selected skins.
 func (s *SaveData) Normalize() {
+	s.Profile.cleanRecords()
+	s.Settings.Pace = max(0, min(2, s.Settings.Pace))
+	s.Settings.Deadzone = max(0, min(2, s.Settings.Deadzone))
 	if s.Settings.FilterMode < FilterOff {
 		s.Settings.FilterMode = FilterOff
 	} else if s.Settings.FilterMode > FilterVHS {
 		s.Settings.FilterMode = FilterVHS
 	}
-	if s.Settings.DirInputMode < DirModePadBox {
-		s.Settings.DirInputMode = DirModePadBox
-	} else if s.Settings.DirInputMode > DirModeAroundStop {
-		s.Settings.DirInputMode = DirModeAroundStop
+	if s.Settings.DirInputMode < DirModeRight {
+		s.Settings.DirInputMode = DirModeRight
+	} else if s.Settings.DirInputMode > DirModeLeft {
+		s.Settings.DirInputMode = DirModeLeft
 	}
 
 	s.Settings.MasterVol = clamp01(s.Settings.MasterVol)
@@ -188,6 +217,8 @@ type titleUnlockRule struct {
 }
 
 var titleUnlockRules = []titleUnlockRule{
+	{challengeID: "cats", title: "Gattaro Neon"},
+	{challengeID: "stamps", title: "Con lode"},
 	{challengeID: "perfect_surgeon", title: "Veterano"},
 	{challengeID: "outlaw_3star", title: "Gloria Criminale"},
 	{challengeID: "beat_rector_3star", title: "Onore della Strada"},

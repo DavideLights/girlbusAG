@@ -46,12 +46,14 @@ type synthReader struct {
 	mu sync.Mutex
 
 	// Target music parameters updated from game loop.
+	campus        bool
 	playing       bool
 	tier          int
 	bossActive    bool
 	wantedStars   int
 	chronosActive bool
 	paused        bool
+	pace          float64
 	targetBPM     float64
 	targetCutoff  float64
 
@@ -69,29 +71,29 @@ type synthReader struct {
 	sampleInStep float64
 
 	// Voice phases (0..1).
-	kickPhase   float64
-	snarePhase  float64
-	bassPhase   float64
-	bassSubPh   float64
-	arpPhaseL   float64
-	arpPhaseR   float64
-	padPhaseA   float64
-	padPhaseB   float64
-	padPhaseHi  float64
-	lfoPhase    float64
+	kickPhase  float64
+	snarePhase float64
+	bassPhase  float64
+	bassSubPh  float64
+	arpPhaseL  float64
+	arpPhaseR  float64
+	padPhaseA  float64
+	padPhaseB  float64
+	padPhaseHi float64
+	lfoPhase   float64
 
 	// Voice envelopes / elapsed step time (seconds).
-	kickEnvT   float64
-	snareEnvT  float64
-	hatEnvT    float64
-	hatDecay   float64
-	hatLevel   float64
-	bassEnvT   float64
-	bassFreq   float64
-	bassLP     float64
-	arpEnvT    float64
-	arpFreq    float64
-	sidechain  float64
+	kickEnvT  float64
+	snareEnvT float64
+	hatEnvT   float64
+	hatDecay  float64
+	hatLevel  float64
+	bassEnvT  float64
+	bassFreq  float64
+	bassLP    float64
+	arpEnvT   float64
+	arpFreq   float64
+	sidechain float64
 
 	// Noise generator state.
 	rng       uint32
@@ -148,6 +150,9 @@ func (r *synthReader) setMusicState(playing bool, tier int, bossActive bool, wan
 		r.targetBPM = 138.0
 	}
 
+	if playing && r.pace > 0 {
+		r.targetBPM *= r.pace
+	}
 	if chronosActive || paused {
 		r.targetCutoff = chronosCutoffHz
 	} else {
@@ -228,6 +233,12 @@ func (r *synthReader) triggerStep(step int) {
 
 	// Arpeggio lead.
 	arpNote := chordArpHz[bar][arpPattern[s16]]
+	if r.campus && r.playing && !r.bossActive {
+		if s16%2 == 1 {
+			return
+		}
+		arpNote = chordArpHz[bar][[8]int{2, 1, 0, 2, 3, 2, 0, 1}[s16/2]] * 2
+	}
 	if r.playing || s16%2 == 0 {
 		r.arpEnvT = 0.0
 		r.arpFreq = arpNote
@@ -375,6 +386,11 @@ func (r *synthReader) nextFrame() (int16, int16) {
 	arpL := (arpSawL*0.55 + arpTriL*0.45) * arpEnv * r.arpGain
 	arpR := (arpSawR*0.55 + arpTriR*0.45) * arpEnv * r.arpGain
 
+	if r.campus && r.playing && !r.bossActive {
+		// Rounded electric piano with a short, bright attack.
+		arpL = (oscSine(r.arpPhaseL) + .32*arpEnv*oscSine(2*r.arpPhaseL)) * arpEnv * r.arpGain * .85
+		arpR = (oscSine(r.arpPhaseR) + .32*arpEnv*oscSine(2*r.arpPhaseR)) * arpEnv * r.arpGain * .85
+	}
 	// 6. Extra tension pad / octave shimmer for boss or high heat (4-5 stars).
 	var padL, padR float64
 	if r.padGain > 0.001 {

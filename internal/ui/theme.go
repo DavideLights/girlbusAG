@@ -16,14 +16,14 @@ const menuEntryDuration = 8
 
 var (
 	menuInk     = color.RGBA{24, 17, 28, 255}
-	menuPanel   = color.RGBA{32, 28, 46, 255}
-	menuSurface = color.RGBA{45, 39, 60, 255}
-	menuRaised  = color.RGBA{63, 54, 78, 255}
-	menuRule    = color.RGBA{100, 77, 109, 255}
+	menuPanel   = color.RGBA{39, 19, 51, 255}
+	menuSurface = color.RGBA{57, 32, 74, 255}
+	menuRaised  = color.RGBA{85, 47, 105, 255}
+	menuRule    = color.RGBA{153, 99, 164, 255}
 	menuMuted   = color.RGBA{211, 191, 203, 255}
 	menuCream   = color.RGBA{255, 239, 219, 255}
 	menuCoral   = color.RGBA{255, 147, 149, 255}
-	menuTeal    = color.RGBA{132, 230, 208, 255}
+	menuTeal    = color.RGBA{111, 250, 214, 255}
 	menuGold    = color.RGBA{255, 213, 150, 255}
 )
 
@@ -36,12 +36,9 @@ func screenShade(dst *ebiten.Image, opacity uint8) {
 }
 
 func menuBoard(dst *ebiten.Image, x, y, w, h float32, accent color.RGBA) {
-	fill(dst, x+4, y+6, w, h, render.Premul(10, 8, 19, 196))
-	fill(dst, x, y, w, h, menuRule)
-	fill(dst, x+1, y+1, w-2, h-2, menuPanel)
-	fill(dst, x+1, y+2, w-2, 28, render.PremulColor(accent, 15))
-	fill(dst, x+1, y+h-3, w-2, 2, menuInk)
-	fill(dst, x, y, 48, 2, accent)
+	render.DrawPixelFrame(dst, game.Rect{X: x, Y: y, W: w, H: h}, menuPanel, accent)
+	fill(dst, x+5, y+2, w-10, 28, render.PremulColor(accent, 24))
+	fill(dst, x+8, y+30, w-16, 1, render.PremulColor(accent, 70))
 }
 
 func menuHeading(dst *ebiten.Image, r *render.Renderer, title string, x, y int) {
@@ -114,18 +111,10 @@ func drawMenuButton(dst *ebiten.Image, r *render.Renderer, rect game.Rect, label
 			fg = accent
 		}
 	}
-	fill(dst, rect.X+1, rect.Y+3, rect.W, rect.H, menuInk)
-	fill(dst, rect.X, rect.Y, rect.W, rect.H, edge)
-	fill(dst, rect.X+1, rect.Y+1, rect.W-2, rect.H-2, bg)
-	if !style.locked && !style.primary && style.accent.A != 0 {
-		fill(dst, rect.X+1, rect.Y+1, rect.W-2, rect.H-2, render.PremulColor(accent, 21))
-	}
+	render.DrawPixelFrame(dst, rect, bg, edge)
 	if style.primary && !style.locked {
-		fill(dst, rect.X+1, rect.Y+1, rect.W-2, 2, render.PremulColor(menuCream, 122))
-		fill(dst, rect.X+1, rect.Y+rect.H-3, rect.W-2, 2, render.PremulColor(menuInk, 75))
-	}
-	if style.focused {
-		fill(dst, rect.X, rect.Y, 3, rect.H, edge)
+		fill(dst, rect.X+5, rect.Y+2, rect.W-10, 2, render.PremulColor(menuCream, 124))
+		fill(dst, rect.X+5, rect.Y+rect.H-4, rect.W-10, 3, render.PremulColor(menuInk, 60))
 	}
 	if style.locked {
 		menuLock(dst, rect.X+rect.W-20, rect.Y+(rect.H-9)/2, fg)
@@ -160,16 +149,10 @@ func fitText(value string, width int) string {
 }
 
 func titleButtonRect(i int) game.Rect {
-	switch i {
-	case 0:
-		return game.Rect{X: 36, Y: 151, W: 260, H: 30}
-	case 4, 5:
-		return game.Rect{X: 36 + float32(i-4)*132, Y: 277, W: 128, H: 24}
-	case 6:
-		return game.Rect{X: 36, Y: 305, W: 70, H: 18}
-	default:
-		return game.Rect{X: 36, Y: 187 + float32(i-1)*30, W: 260, H: 25}
+	if i == homeExit {
+		return game.Rect{X: 552, Y: 9, W: 74, H: 24}
 	}
+	return game.Rect{X: 15 + float32(i)*88, Y: 251, W: 82, H: 70}
 }
 
 func pauseButtonRect(i int) game.Rect {
@@ -186,10 +169,10 @@ func tutorialPracticeRect() game.Rect { return game.Rect{X: 311, Y: 300, W: 161,
 func tutorialBackRect() game.Rect     { return game.Rect{X: 480, Y: 300, W: 122, H: 28} }
 
 func optionsRowRect(i int) game.Rect {
-	if i == 9 {
+	if i == 13 {
 		return game.Rect{X: 402, Y: 303, W: 128, H: 28}
 	}
-	return game.Rect{X: 108, Y: 60 + float32(i)*26, W: 424, H: 24}
+	return game.Rect{X: 108, Y: 55 + float32(i)*19, W: 424, H: 18}
 }
 
 func optionsSlider(rect game.Rect) (float32, float32) { return rect.X + 223, 139 }
@@ -201,9 +184,9 @@ func challengeRowRect(i int) game.Rect {
 
 func challengePrevRect() game.Rect  { return game.Rect{X: 36, Y: 272, W: 82, H: 22} }
 func challengeNextRect() game.Rect  { return game.Rect{X: 126, Y: 272, W: 82, H: 22} }
-func challengeSkinPRect() game.Rect { return game.Rect{X: 414, Y: 146, W: 187, H: 24} }
-func challengeSkinBRect() game.Rect { return game.Rect{X: 414, Y: 187, W: 187, H: 24} }
-func challengeTitleRect() game.Rect { return game.Rect{X: 414, Y: 228, W: 187, H: 24} }
+func challengeSkinPRect() game.Rect { return game.Rect{X: 414, Y: 168, W: 187, H: 24} }
+func challengeSkinBRect() game.Rect { return game.Rect{X: 414, Y: 208, W: 187, H: 24} }
+func challengeTitleRect() game.Rect { return game.Rect{X: 414, Y: 248, W: 187, H: 24} }
 func challengeBackRect() game.Rect  { return game.Rect{X: 465, Y: 304, W: 136, H: 27} }
 
 func endRunButtonRect(i, total int) game.Rect {

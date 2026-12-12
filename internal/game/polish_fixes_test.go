@@ -15,7 +15,7 @@ func hasPopupText(w *World, want string) bool {
 	return false
 }
 
-func TestCompassClampingAndSafeTopY(t *testing.T) {
+func TestStopSafeTopY(t *testing.T) {
 	w := NewWorldWithSeed(701)
 	if got := w.StopSafeTopY(); got != 52 {
 		t.Fatalf("normal run StopSafeTopY = %v, want 52", got)
@@ -36,15 +36,6 @@ func TestCompassClampingAndSafeTopY(t *testing.T) {
 		t.Fatalf("Tutorial StopSafeTopY = %v, want 68", got)
 	}
 
-	sx, sy := ClampCompassScreenPos(-40, 10, 52)
-	if sx != 36 || sy != 66 {
-		t.Fatalf("ClampCompassScreenPos(-40,10,52) = (%v,%v), want (36,66)", sx, sy)
-	}
-
-	sx2, sy2 := ClampCompassScreenPos(ScreenWidth+90, ScreenHeight+40, 68)
-	if sx2 != ScreenWidth-36 || sy2 != ScreenHeight-64 {
-		t.Fatalf("ClampCompassScreenPos(max) = (%v,%v), want (%v,%v)", sx2, sy2, ScreenWidth-36, ScreenHeight-64)
-	}
 }
 
 func TestOverdriveCyclicBossLoop(t *testing.T) {
@@ -413,40 +404,20 @@ func TestClickPriorityGirlOverShopAndQueuedLevelUp(t *testing.T) {
 	}
 }
 
-func TestStopUIAnchorLocksWithDirectionalMargins(t *testing.T) {
-	// 1. Extreme screen corners always guarantee ample directional click space on all 4 sides of PadCenter
-	corners := [][2]float32{{0, 0}, {640, 0}, {640, 360}, {0, 360}, {320, 180}}
-	for _, c := range corners {
-		ax, ay := ComputeStopUIAnchor(c[0], c[1], 52)
-		st := BusStop{UIAnchorX: ax, UIAnchorY: ay, UIAnchored: true}
-		padX, padY := st.PadCenter()
-		if padX < 190 || float32(ScreenWidth)-padX < 70 {
-			t.Fatalf("corner %v produced cramped horizontal padX=%v (left=%v, right=%v)", c, padX, padX, float32(ScreenWidth)-padX)
-		}
-		if padY < 75 || float32(ScreenHeight)-padY < 90 {
-			t.Fatalf("corner %v produced cramped vertical padY=%v (top=%v, bottom=%v)", c, padY, padY, float32(ScreenHeight)-padY)
-		}
+func TestDirectionOrigin(t *testing.T) {
+	w := NewWorldWithSeed(101)
+	w.CameraX, w.CameraY = 160, 120
+	w.Player.X, w.Player.Y = 460, 300
+	if x, y := w.DirectionOrigin(); x != 300 || y != 180 {
+		t.Fatal(x, y)
 	}
-
-	// 2. Throwing a stop locks its UIAnchor & PadCenter even if camera and Alfredo move afterward
-	w := NewWorldWithSeed(713)
-	w.Girls = nil
-	w.Player.X = 500
-	w.Player.Y = 320
-	w.CameraX = 120
-	w.CameraY = 80
-	w.tryThrowBusStop(540, 320)
-	if len(w.Stops) != 1 || !w.Stops[0].UIAnchored {
-		t.Fatalf("expected 1 anchored stop after throw, stops=%d", len(w.Stops))
-	}
-	initX, initY := w.Stops[0].PadCenter()
-
-	w.CameraX = 480
-	w.CameraY = 260
-	w.Player.X = 900
-	afterX, afterY := w.Stops[0].PadCenter()
-	if afterX != initX || afterY != initY {
-		t.Fatalf("expected locked PadCenter (%v,%v) to remain fixed when camera/player move, got (%v,%v)",
-			initX, initY, afterX, afterY)
+	for _, x := range []float32{0, 640} {
+		for _, y := range []float32{0, 360} {
+			w.Player.X, w.Player.Y = w.CameraX+x, w.CameraY+y
+			cx, cy := w.DirectionOrigin()
+			if cx < 54 || cy < w.StopSafeTopY()+54 || cx > 586 || cy > 258 {
+				t.Fatal(cx, cy)
+			}
+		}
 	}
 }

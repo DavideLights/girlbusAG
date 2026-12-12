@@ -14,7 +14,8 @@ import (
 func (m *Manager) drawChallenges(dst *ebiten.Image, r *render.Renderer, save *meta.SaveData, mx, my float32) {
 	screenShade(dst, 186)
 	menuBoard(dst, 24, 17, 592, 327, menuGold)
-	menuHeading(dst, r, "Sfide & skin", 36, 23)
+	m.icon(dst, homeAwards, 50, 35, .75)
+	menuHeading(dst, r, "Sfide & skin", 76, 21)
 	profile := &save.Profile
 	all := meta.AllChallenges()
 	count := 0
@@ -30,12 +31,14 @@ func (m *Manager) drawChallenges(dst *ebiten.Image, r *render.Renderer, save *me
 	start := m.ChallengePage * pageSize
 	page := all[start:min(start+pageSize, len(all))]
 	inspected := page[0]
+	preview := false
 	for i, ch := range page {
 		rect := challengeRowRect(i)
 		style := m.buttonStyle(4+i, rect, mx, my)
 		unlocked := profile.UnlockedChallenges[ch.ID]
 		if style.focused || style.hovered {
 			inspected = ch
+			preview = true
 		}
 		drawChallengeRow(dst, r, rect, ch, unlocked, style.focused || style.hovered)
 	}
@@ -55,16 +58,45 @@ func (m *Manager) drawChallenges(dst *ebiten.Image, r *render.Renderer, save *me
 	r.DrawTextColored(dst, fitText(inspected.RewardIT, 325), 45, 314, menuCream)
 
 	fill(dst, 406, 73, 203, 221, menuSurface)
-	r.DrawTextColored(dst, "PERSONALIZZAZIONE", 414, 76, menuCream)
-	fill(dst, 414, 95, 187, 34, menuInk)
-	fill(dst, 414, 126, 187, 3, menuPanel)
-	fill(dst, 506, 99, 1, 26, menuRule)
+	// Preview locked rewards without mutating the equipped profile.
+	skin, bus := profile.SelectedPlayerSkin, profile.SelectedBusSkin
+	label := "IN USO"
+	if preview {
+		switch inspected.ID {
+		case "first_ride":
+			skin = meta.SkinNeonDrip
+		case "full_bus":
+			skin = meta.SkinBanana
+		case "all_synergies":
+			skin = meta.SkinChickenWing
+		case "chaos_king_5star":
+			skin = meta.SkinCyberSamurai
+		case "rizz_jackpot":
+			bus = meta.BusGoldDrift
+		}
+		if skin != profile.SelectedPlayerSkin || bus != profile.SelectedBusSkin {
+			label = "ANTEPRIMA"
+		}
+	}
 	busKey := assets.SpriteBusNeon
-	if profile.SelectedBusSkin == meta.BusGoldDrift {
+	if bus == meta.BusGoldDrift {
 		busKey = assets.SpriteBusGold
 	}
-	drawSpriteIconCentered(dst, r, assets.PlayerSkinSpriteKey(profile.SelectedPlayerSkin, "idle_0"), 460, 112, 1)
-	drawSpriteIconCentered(dst, r, busKey, 553, 112, 0.5)
+	fill(dst, 410, 73, 195, 77, menuInk)
+	for i := 0; i < 5; i++ {
+		fill(dst, 410, 96+float32(i*9), 195, 9, render.PremulColor(accent, uint8(10+i*9)))
+	}
+	for i := 0; i < 16; i++ {
+		fill(dst, float32(412+i*12), float32(107+i*i%16), 10, 20, menuPanel)
+	}
+	fill(dst, 410, 136, 195, 13, menuInk)
+	fill(dst, 410, 136, 195, 1, accent)
+	for i := 0; i < 8; i++ {
+		fill(dst, 414+float32(i*24), 142, 10, 1, menuRule)
+	}
+	drawSpriteIconCentered(dst, r, busKey, 545, 115, 1)
+	drawOutfit(dst, r, skin, m.titleTime+24, 452, 110, 2)
+	r.DrawTextColored(dst, label, 496, 75, menuGold)
 	title := profile.SelectedTitle
 	if title == "" {
 		title = "Nessuno"
@@ -89,9 +121,9 @@ func (m *Manager) drawChallenges(dst *ebiten.Image, r *render.Renderer, save *me
 			c = menuTeal
 			bossCount++
 		}
-		fill(dst, 414+float32(b)*32, 280, 27, 4, c)
+		fill(dst, 514+float32(b)*15, 282, 11, 5, c)
 	}
-	r.DrawTextColored(dst, fmt.Sprintf("BOSS BATTUTI  %d / %d", bossCount, game.BossCount), 414, 262, menuGold)
+	r.DrawTextColored(dst, fmt.Sprintf("BOSS  %d / %d", bossCount, game.BossCount), 414, 277, menuGold)
 	back := challengeBackRect()
 	drawMenuButton(dst, r, back, "INDIETRO [ESC]", m.buttonStyle(3, back, mx, my))
 }
@@ -127,13 +159,13 @@ func drawChallengeReward(dst *ebiten.Image, r *render.Renderer, id, kind string,
 	if unlocked {
 		switch id {
 		case "first_ride":
-			drawSpriteIconCentered(dst, r, assets.SpriteAlfredoDripIdle0, cx, cy, 1)
+			drawSpriteIconCentered(dst, r, assets.SpriteAlfredoDripIdle0, cx, cy, .8)
 		case "full_bus":
-			drawSpriteIconCentered(dst, r, assets.SpriteAlfredoBananaIdle0, cx, cy, 1)
+			drawSpriteIconCentered(dst, r, assets.SpriteAlfredoBananaIdle0, cx, cy, .8)
 		case "all_synergies":
-			drawSpriteIconCentered(dst, r, assets.SpriteAlfredoChickenIdle0, cx, cy, 1)
+			drawSpriteIconCentered(dst, r, assets.SpriteAlfredoChickenIdle0, cx, cy, .8)
 		case "chaos_king_5star":
-			drawSpriteIconCentered(dst, r, assets.SpriteAlfredoSamuraiIdle0, cx, cy, 1)
+			drawSpriteIconCentered(dst, r, assets.SpriteAlfredoSamuraiIdle0, cx, cy, .8)
 		case "rizz_jackpot":
 			drawSpriteIconCentered(dst, r, assets.SpriteBusGold, cx, cy, 0.3125)
 		case "all_6_bosses":

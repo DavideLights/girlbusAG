@@ -23,10 +23,6 @@ const (
 	TetherCoyoteDuration  = float32(0.35)
 	StreakWindowDuration  = float32(8.0)
 	BusSlipstreamDuration = float32(1.5)
-
-	// Fixed screen coordinates for Option B stable minigame / boarding directional mouse pad.
-	FixedPadCenterX = float32(384.0)
-	FixedPadCenterY = float32(275.0)
 )
 
 // Archetype identifies both Bus Stop shelter types and Girl horde archetypes.
@@ -225,7 +221,10 @@ const (
 	EventBossKeyGained
 	EventChestOpened
 	EventDistrictEventStart // Value = int(DistrictEventKind)
-	EventDistrictEventEnd   // Value = int(DistrictEventKind)
+	EventStampFound
+	EventCatFound
+	EventCampusSound
+	EventDistrictEventEnd // Value = int(DistrictEventKind)
 )
 
 // WorldEvent records a single simulation event emitted during World.Update.
@@ -259,6 +258,7 @@ type InputState struct {
 	MouseScreenX         float32
 	MouseScreenY         float32
 	MouseLeftJustPressed bool
+	MouseHeld            bool
 }
 
 // Rect defines an axis-aligned rectangle in world coordinates (e.g. ZTL forbidden zones).

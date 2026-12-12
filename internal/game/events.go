@@ -109,7 +109,11 @@ func (w *World) TriggerDistrictEvent(kind DistrictEventKind) {
 			w.Girls = append(w.Girls, g)
 		}
 		w.addWaveRing(640, 352, 165, 4)
-		w.addPopup(w.Player.X, w.Player.Y-38, "FLASHMOB "+strings.ToUpper(GetArchetypeSpec(arch).Name)+"! SYNERGY RUSH!", 1)
+		name := GetArchetypeSpec(arch).Name
+		if w.IsCampus() {
+			name = CampusNames[arch]
+		}
+		w.addPopup(w.Player.X, w.Player.Y-38, "FLASHMOB "+strings.ToUpper(name)+"!", 1)
 
 	case DistrictEventBlackout:
 		w.DistrictEvent.Duration = 18.0

@@ -2,137 +2,332 @@ package ui
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
-
-	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/vector"
 
 	"girlbusAG/assets"
 	"girlbusAG/internal/game"
 	"girlbusAG/internal/input"
+	"girlbusAG/internal/meta"
 	"girlbusAG/internal/render"
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/vector"
 )
 
 const (
 	titleMapCity = iota
+	titleMapCampus
 	titleMapBeach
-	titleMapComingSoon
 	titleMapCount
 )
+const travelTicks = 72
 
-const (
-	mapPreviewWidth  = 272
-	mapPreviewHeight = 184
-	mapSlideDuration = 12
-)
+type mapPoint struct{ x, y float32 }
+type destination struct {
+	at                                   mapPoint
+	name, headline, description, feature string
+	accent                               color.RGBA
+}
 
 var (
-	mapPickerBounds = game.Rect{X: 326, Y: 24, W: 280, H: 300}
-	mapPreviousHit  = game.Rect{X: 337, Y: 290, W: 33, H: 26}
-	mapNextHit      = game.Rect{X: 562, Y: 290, W: 33, H: 26}
-	mapCards        = [titleMapCount]struct {
-		title, subtitle, status string
-		accent                  color.RGBA
-	}{
-		{title: "Centro Neon", subtitle: "Quartiere universitario", status: "GIOCABILE", accent: menuTeal},
-		{title: "Spiaggia", subtitle: "Lungomare", status: "BLOCCATA", accent: menuGold},
-		{title: "Upcoming soon", subtitle: "Altre mappe in arrivo", accent: guideLilac},
+	linePanel = game.Rect{X: 30, Y: 144, W: 260, H: 81}
+	routeBack = game.Rect{X: 33, Y: 304, W: 84, H: 28}
+	routePrev = game.Rect{X: 259, Y: 304, W: 38, H: 28}
+	routeNext = game.Rect{X: 350, Y: 304, W: 38, H: 28}
+	routeLab  = game.Rect{X: 515, Y: 267, W: 91, H: 65}
+	routePlay = game.Rect{X: 412, Y: 267, W: 95, H: 65}
+	garage    = mapPoint{42, 265}
+	routeRed  = dusk(0xf13343)
+	mapCards  = [titleMapCount]destination{
+		{mapPoint{101, 161}, game.Lines[0].Name, "Portici e Naviglio", "Tra i portici e il Naviglio", "4 minigiochi   /   4 boss", menuTeal},
+		{mapPoint{288, 113}, game.Lines[1].Name, "Atrio del campus", "Musica, volley, penna e panno", "4 prove   /   Bus dai portali", guideLilac},
+		{mapPoint{313, 256}, "Spiaggia", "Fermata sul lungomare", "Palme e chioschi al tramonto", "Sulla costa sud", menuGold},
 	}
 )
 
-func titleMapPageHit(i int) game.Rect {
-	return game.Rect{X: 427 + float32(i*26), Y: 290, W: 26, H: 26}
+// A quadratic arc joins the current bus position to the destination.
+// Retargeting mid-trip starts exactly where the bus is now.
+type routeTrip struct {
+	target         int
+	from, control  mapPoint
+	ticks, arrival int
+	initialRide    float32
 }
 
-func (m *Manager) titleMapPlayable() bool {
-	return m.mapIndex == titleMapCity
+func (t routeTrip) progress() float32 {
+	u := 1 - float32(t.ticks)/travelTicks
+	return u * u * (3 - 2*u)
 }
 
-func (m *Manager) browseTitleMaps(in input.MenuInput) bool {
-	direction := 0
-	pointerInPicker := mapPickerBounds.Contains(in.MouseX, in.MouseY)
-	switch {
-	case in.Left, in.MouseLeftJustPressed && mapPreviousHit.Contains(in.MouseX, in.MouseY),
-		pointerInPicker && in.MapScroll < 0:
-		direction = -1
-	case in.Right, in.MouseLeftJustPressed && mapNextHit.Contains(in.MouseX, in.MouseY),
-		pointerInPicker && in.MapScroll > 0:
-		direction = 1
-	case in.MouseLeftJustPressed && pointerInPicker:
-		for i := range mapCards {
-			if titleMapPageHit(i).Contains(in.MouseX, in.MouseY) {
-				direction = (i - m.mapIndex + titleMapCount) % titleMapCount
-				if direction > titleMapCount/2 {
-					direction -= titleMapCount
-				}
+// Only lift toward the station marker at either end of the journey.
+func (t routeTrip) rideHeight() float32 {
+	u := t.progress()
+	return min(1, t.initialRide+u*7, (1-u)*7)
+}
+
+func (t routeTrip) point(u float32) mapPoint {
+	to := mapCards[t.target].at
+	v := 1 - u
+	return mapPoint{v*v*t.from.x + 2*v*u*t.control.x + u*u*to.x, v*v*t.from.y + 2*v*u*t.control.y + u*u*to.y}
+}
+
+func (t *routeTrip) depart(from mapPoint, to int, calm bool) {
+	end := mapCards[to].at
+	bend := float32(.32)
+	if end.x < from.x {
+		bend = -bend
+	}
+	// Bend the southern link towards the shore in either direction.
+	if end.y+from.y > 390 {
+		bend = -bend
+	}
+	dx, dy := end.x-from.x, end.y-from.y
+	*t = routeTrip{target: to, from: from, control: mapPoint{from.x + dx*.5 + dy*bend, from.y + dy*.5 - dx*bend}, ticks: travelTicks}
+	if calm || from == end {
+		t.ticks = 0
+	}
+}
+
+func routeDirection(in input.MenuInput, wheel bool) int {
+	if in.Left || wheel && in.MapScroll < 0 {
+		return -1
+	}
+	if in.Right || wheel && in.MapScroll > 0 {
+		return 1
+	}
+	return 0
+}
+
+func (m *Manager) openRouteMap(calm bool) {
+	m.OpenScene(SceneRoutes, SceneTitle)
+	m.trip.depart(garage, m.line, calm)
+}
+
+func stationLabel(i int) game.Rect {
+	c := mapCards[i]
+	width := float32(render.TextPixelWidth(c.name, 1) + 36)
+	return game.Rect{X: c.at.x - width/2, Y: c.at.y + 14, W: width, H: 21}
+}
+
+func stationAt(x, y float32) int {
+	for i, c := range mapCards {
+		dx, dy := x-c.at.x, y-c.at.y
+		if dx*dx+dy*dy <= 18*18 || stationLabel(i).Contains(x, y) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Manager) previewIndex() int {
+	if m.usingPointer {
+		if i := stationAt(m.pointerX, m.pointerY); i >= 0 {
+			return i
+		}
+	}
+	return m.trip.target
+}
+
+func (m *Manager) updateRouteMap(in input.MenuInput, calm bool) Result {
+	t := &m.trip
+	if calm {
+		t.ticks, t.arrival = 0, 0
+	}
+	click := func(box game.Rect) bool { return in.MouseLeftJustPressed && box.Contains(in.MouseX, in.MouseY) }
+	if in.Back || click(routeBack) {
+		m.OpenScene(SceneTitle, SceneTitle)
+		return Result{PlaySFX: true}
+	}
+	dir := routeDirection(in, true)
+	if click(routePrev) {
+		dir = -1
+	}
+	if click(routeNext) {
+		dir = 1
+	}
+	next := t.target
+	if dir != 0 {
+		next = (t.target + dir + titleMapCount) % titleMapCount
+		m.usingPointer = false
+	} else if in.MouseLeftJustPressed {
+		if i := stationAt(in.MouseX, in.MouseY); i >= 0 {
+			next = i
+		}
+	}
+	if next != t.target {
+		ride := t.rideHeight()
+		t.depart(t.point(t.progress()), next, calm)
+		t.initialRide = ride
+		if next != titleMapBeach {
+			m.line = next
+		}
+		return Result{PlaySFX: true}
+	}
+	if t.target != titleMapBeach {
+		if click(routeLab) || in.Lab {
+			if t.target == titleMapCampus {
+				return Result{Action: ActionCampusLab, PlaySFX: true}
+			}
+			return Result{Action: ActionStartTutorial, PlaySFX: true}
+		}
+		if in.Confirm || click(routePlay) {
+			return Result{Action: m.lineAction(), PlaySFX: true}
+		}
+	}
+	if t.ticks > 0 {
+		t.ticks--
+		if t.ticks == 0 {
+			t.arrival = 22
+			return Result{Arrival: true}
+		}
+	} else if t.arrival > 0 {
+		t.arrival--
+	}
+	return Result{}
+}
+
+func drawRouteBus(d *ebiten.Image, r *render.Renderer, save *meta.SaveData, t routeTrip) {
+	u := t.progress()
+	pos := t.point(u)
+	key := assets.SpriteBusNeon
+	if save.Profile.SelectedBusSkin == meta.BusGoldDrift {
+		key = assets.SpriteBusGold
+	}
+	end := mapCards[t.target].at
+	facing := 1.
+	if t.from.x > end.x {
+		facing = -1
+	}
+	// Park above the pin. Settle the wheels onto the red line while driving.
+	ride := t.rideHeight()
+	bounce := math.Sin(float64(t.ticks)*.52) * float64(ride)
+	height := float64(22 - 12*ride)
+	tilt := float64(ride) * .13 * math.Atan2(float64(end.y-t.from.y), math.Abs(float64(end.x-t.from.x))) * facing
+	cx, cy := math.Round(float64(pos.x)), math.Round(float64(pos.y)-height+bounce)
+	if ride > 0 {
+		for j := 0; j < 3; j++ {
+			age := (travelTicks - t.ticks + 5*j) % 15
+			p := t.point(max(0, u-float32(age)/55))
+			x, y := p.x-float32(facing)*19, p.y-float32(age)/2
+			vector.DrawFilledCircle(d, x, y, float32(age)/4+1, render.PremulColor(menuCream, uint8(float32(15-age)*13*ride)), false)
+		}
+	}
+	var op ebiten.DrawImageOptions
+	op.GeoM.Translate(-48, -24)
+	op.GeoM.Scale(.5*facing, .5)
+	op.GeoM.Rotate(tilt)
+	op.GeoM.Translate(cx, cy)
+	fill(d, pos.x-21, float32(cy)+9, 42, 3, render.PremulColor(menuInk, 108))
+	d.DrawImage(r.Sprites().Get(key), &op)
+	if t.arrival > 0 {
+		// A short burst around the parked bus leaves the label unobstructed.
+		f := float32(t.arrival) / 22
+		for j := 0; j < 6; j++ {
+			a := float64(j) * math.Pi / 3
+			x, y := pos.x+float32(math.Cos(a))*(42-18*f), float32(cy)+float32(math.Sin(a))*(23-11*f)
+			ink := render.PremulColor(menuCream, uint8(f*255))
+			fill(d, x-3, y, 7, 1, ink)
+			fill(d, x, y-3, 1, 7, ink)
+		}
+	}
+}
+
+func (m *Manager) drawRouteMap(d *ebiten.Image, r *render.Renderer, save *meta.SaveData) {
+	if m.atlas == nil {
+		m.atlas = ebiten.NewImageFromImage(paintAtlas())
+	}
+	screenShade(d, 152)
+	menuBoard(d, 18, 10, 604, 337, guideSky)
+	m.icon(d, homeMap, 45, 28, .75)
+	menuHeading(d, r, "Mappa", 72, 12)
+	fill(d, 31, 49, 360, 249, menuRule)
+	clip := image.Rect(32, 50, 390, 297)
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Translate(32, 50)
+	d.DrawImage(m.atlas.SubImage(clip).(*ebiten.Image), op)
+	index := m.previewIndex()
+	t := m.trip
+	u := t.progress()
+	for _, stroke := range []struct {
+		w   float32
+		ink color.RGBA
+	}{{7, dusk(0xffedc3)}, {5, dusk(0x9a2c39)}, {3, routeRed}} {
+		prev := t.from
+		for i := 1; i <= 64; i++ {
+			p := t.point(min(u, float32(i)/64))
+			if p != prev {
+				vector.StrokeLine(d, prev.x, prev.y, p.x, p.y, stroke.w, stroke.ink, true)
+			}
+			prev = p
+			if float32(i)/64 >= u {
 				break
 			}
 		}
 	}
-	if direction == 0 {
-		return false
-	}
-	m.mapPrevious = m.mapIndex
-	m.mapIndex = (m.mapIndex + direction + titleMapCount) % titleMapCount
-	m.mapDirection = direction
-	m.mapSlide = mapSlideDuration
-	m.SelectedIdx = 0
-	return true
-}
-
-func (m *Manager) drawMapPicker(dst *ebiten.Image, r *render.Renderer, mx, my float32) {
-	box := mapPickerBounds
-	card := mapCards[m.mapIndex]
-	menuBoard(dst, box.X, box.Y, box.W, box.H, card.accent)
-	drawBusPictogram(dst, 339, 37, card.accent)
-	r.DrawTextColored(dst, "MAPPE", 361, 35, menuCream)
-	menuChip(dst, r, fmt.Sprintf("%d / %d", m.mapIndex+1, titleMapCount), 541, 33, 53, card.accent)
-
-	fill(dst, 329, 59, mapPreviewWidth+2, mapPreviewHeight+2, menuInk)
-	preview := m.titleMapPreview(r, m.mapIndex)
-	if m.mapSlide > 0 {
-		if m.mapViewport == nil {
-			m.mapViewport = ebiten.NewImage(mapPreviewWidth, mapPreviewHeight)
+	for i := 1; i < 12; i++ {
+		if u < float32(i)/12 {
+			break
 		}
-		m.mapViewport.Clear()
-		progress := 1 - float64(m.mapSlide)/mapSlideDuration
-		offset := math.Round((1-progress)*(1-progress)*mapPreviewWidth) * float64(m.mapDirection)
-		var op ebiten.DrawImageOptions
-		op.GeoM.Translate(offset-float64(m.mapDirection*mapPreviewWidth), 0)
-		m.mapViewport.DrawImage(m.titleMapPreview(r, m.mapPrevious), &op)
-		op.GeoM.Reset()
-		op.GeoM.Translate(offset, 0)
-		m.mapViewport.DrawImage(preview, &op)
-		preview = m.mapViewport
+		p := t.point(float32(i) / 12)
+		vector.DrawFilledCircle(d, p.x, p.y, 1.3, menuCream, true)
 	}
-	var op ebiten.DrawImageOptions
-	op.GeoM.Translate(330, 60)
-	dst.DrawImage(preview, &op)
-
-	fill(dst, 330, 244, mapPreviewWidth, 41, menuSurface)
-	fill(dst, 330, 244, 3, 41, card.accent)
-	r.DrawScaledText(dst, card.title, 341, 246, 2, card.accent, menuInk)
-	r.DrawTextColored(dst, card.subtitle, 342, 270, menuMuted)
-	if card.status != "" {
-		fill(dst, 504, 256, 87, 17, render.PremulColor(card.accent, 39))
-		centerText(dst, r, card.status, 504, 256, 87, card.accent)
+	if t.from == garage {
+		vector.DrawFilledCircle(d, garage.x, garage.y, 4, menuInk, true)
+		vector.DrawFilledCircle(d, garage.x, garage.y, 3, routeRed, true)
 	}
-
-	drawMapArrow(dst, mapPreviousHit, -1, card.accent, m.usingPointer && mapPreviousHit.Contains(mx, my))
-	drawMapArrow(dst, mapNextHit, 1, card.accent, m.usingPointer && mapNextHit.Contains(mx, my))
-	for i := range mapCards {
-		hit := titleMapPageHit(i)
-		x := hit.X + 6
-		ink := menuRule
-		if i == m.mapIndex || (m.usingPointer && hit.Contains(mx, my)) {
-			ink = mapCards[i].accent
+	for i, c := range mapCards {
+		x, y := c.at.x, c.at.y
+		edge := menuCream
+		if i == index {
+			edge = c.accent
+			radius := float32(14)
+			if !save.Settings.Calm {
+				radius += float32(math.Sin(float64(m.titleTime)*.085)) * 1.6
+			}
+			vector.StrokeCircle(d, x, y, radius, 2, menuInk, true)
+			vector.StrokeCircle(d, x, y, radius-1, 2, edge, true)
 		}
-		fill(dst, x, hit.Y+11, 14, 4, ink)
-		if i == m.mapIndex {
-			fill(dst, x+2, hit.Y+8, 10, 1, ink)
+		vector.DrawFilledCircle(d, x, y, 10, menuInk, true)
+		vector.DrawFilledCircle(d, x, y, 8, menuCream, true)
+		dot := dusk(0x644365)
+		if i == t.target {
+			dot = routeRed
 		}
+		vector.DrawFilledCircle(d, x, y, 5, dot, true)
+		fill(d, x-2, y-3, 3, 2, menuCream)
+		box := stationLabel(i)
+		pos := t.point(u)
+		if pos.x > box.X-24 && pos.x < box.X+box.W+24 && pos.y > box.Y-2 && pos.y < box.Y+box.H+27 {
+			continue
+		}
+		render.DrawPixelFrame(d, box, menuInk, edge)
+		if i < len(game.Lines) && save.Profile.Records[game.Lines[i].ID].Wins > 0 {
+			vector.DrawFilledCircle(d, box.X+box.W, box.Y+1, 9, menuInk, false)
+			drawStarOutlineIcon(d, box.X+box.W, box.Y+1, menuGold)
+		}
+		fill(d, box.X+3, box.Y+3, 18, 15, c.accent)
+		r.DrawScaledText(d, fmt.Sprintf("%02d", i+1), int(box.X+6), int(box.Y+2), 1, menuInk, color.Transparent)
+		r.DrawTextColored(d, c.name, int(box.X+26), int(box.Y+2), menuCream)
 	}
+	drawRouteBus(d, r, save, t)
+	if t.ticks > 0 {
+		r.DrawTextColored(d, "IN VIAGGIO", 299, 20, menuGold)
+	} else {
+		r.DrawTextColored(d, "Scegli una fermata", 259, 20, menuCream)
+	}
+	m.drawTicket(d, r, index, save)
+	hover := func(b game.Rect) bool { return m.usingPointer && b.Contains(m.pointerX, m.pointerY) }
+	drawMenuButton(d, r, routeBack, "HOME", menuButtonStyle{accent: menuCream, hovered: hover(routeBack)})
+	m.icon(d, iconHouse, routeBack.X+14, routeBack.Y+14, .5)
+	hint := "A/D o rotella"
+	if r.PadActive {
+		hint = "Croce SX / DX"
+	}
+	centerText(d, r, hint, 118, 310, 140, menuMuted)
+	drawMapArrow(d, routePrev, -1, menuGold, hover(routePrev))
+	drawMapArrow(d, routeNext, 1, menuGold, hover(routeNext))
+	centerText(d, r, fmt.Sprintf("%02d/03", t.target+1), 298, 310, 51, menuGold)
 }
 
 func drawMapArrow(dst *ebiten.Image, box game.Rect, direction int, accent color.RGBA, hovered bool) {
@@ -150,113 +345,4 @@ func drawMapArrow(dst *ebiten.Image, box game.Rect, direction int, accent color.
 		dx := float32(direction * (min(row, 10-row) - 2))
 		fill(dst, x+dx, y+float32(row), 3, 1, ink)
 	}
-}
-
-func (m *Manager) titleMapPreview(r *render.Renderer, index int) *ebiten.Image {
-	if m.mapPreviews[index] != nil {
-		return m.mapPreviews[index]
-	}
-	img := ebiten.NewImage(mapPreviewWidth, mapPreviewHeight)
-	switch index {
-	case titleMapCity:
-		drawCityPreview(img, r)
-	case titleMapBeach:
-		drawBeachPreview(img)
-	case titleMapComingSoon:
-		drawUnknownPreview(img)
-	}
-	m.mapPreviews[index] = img
-	return img
-}
-
-func drawCityPreview(dst *ebiten.Image, r *render.Renderer) {
-	fill(dst, 0, 0, mapPreviewWidth, mapPreviewHeight, color.RGBA{78, 56, 104, 255})
-	fill(dst, 0, 33, mapPreviewWidth, 112, color.RGBA{115, 64, 116, 255})
-	fill(dst, 0, 61, mapPreviewWidth, 75, color.RGBA{174, 82, 121, 255})
-	fill(dst, 0, 88, mapPreviewWidth, 36, color.RGBA{216, 113, 129, 255})
-	vector.DrawFilledCircle(dst, 169, 63, 52, color.RGBA{255, 159, 136, 255}, false)
-	vector.DrawFilledCircle(dst, 169, 63, 46, color.RGBA{255, 201, 152, 255}, false)
-	for i, width := range [...]float32{99, 87, 65} {
-		fill(dst, 169-width/2, 60+float32(i*14), width, 2+float32(i), color.RGBA{255, 151, 134, 255})
-	}
-	fill(dst, 21, 22, 13, 1, menuGold)
-	fill(dst, 27, 16, 1, 13, menuGold)
-	fill(dst, 237, 36, 7, 1, menuCoral)
-	fill(dst, 240, 33, 1, 7, menuCoral)
-	for _, building := range [...]struct{ x, top, w float32 }{
-		{0, 90, 24}, {21, 73, 33}, {59, 86, 34}, {84, 57, 24},
-		{180, 95, 26}, {215, 73, 29}, {241, 91, 31},
-	} {
-		fill(dst, building.x, building.top, building.w, 123-building.top, color.RGBA{82, 56, 93, 255})
-		fill(dst, building.x+4, building.top-3, building.w-10, 3, color.RGBA{82, 56, 93, 255})
-		fill(dst, building.x+5, building.top+8, building.w-12, 2, color.RGBA{172, 109, 137, 255})
-	}
-	fill(dst, 0, 115, mapPreviewWidth, 31, color.RGBA{85, 62, 98, 255})
-	fill(dst, 0, 131, mapPreviewWidth, 8, color.RGBA{178, 129, 138, 255})
-	fill(dst, 0, 139, mapPreviewWidth, 3, color.RGBA{232, 180, 152, 255})
-	fill(dst, 0, 142, mapPreviewWidth, 42, color.RGBA{56, 52, 79, 255})
-	fill(dst, 6, 168, 254, 2, color.RGBA{213, 150, 135, 255})
-	for i := 0; i < 4; i++ {
-		fill(dst, 34+float32(i)*62, 175, 38, 2, color.RGBA{105, 82, 118, 255})
-	}
-	drawSpriteIconCentered(dst, r, assets.SpriteBuildingKonbini, 56, 100, 1)
-	drawSpriteIconCentered(dst, r, assets.SpriteBuildingArcade, 220, 104, 1)
-	drawSpriteIconCentered(dst, r, assets.SpritePropTrafficLight, 103, 109, 1)
-	drawSpriteIconCentered(dst, r, assets.SpriteStopKawaii, 35, 136, 1)
-	fill(dst, 63, 158, 158, 9, menuInk)
-	drawSpriteIconCentered(dst, r, assets.SpriteBusNeon, 146, 127, 2)
-	drawSpriteIconCentered(dst, r, assets.SpriteGirlEmo0, 23, 160, 1)
-	drawSpriteIconCentered(dst, r, assets.SpriteGirlKawaii0, 47, 166, 1)
-	drawSpriteIconCentered(dst, r, assets.SpriteAlfredoIdle0, 246, 149, 2)
-}
-
-func drawBeachPreview(dst *ebiten.Image) {
-	fill(dst, 0, 0, mapPreviewWidth, mapPreviewHeight, color.RGBA{67, 91, 130, 255})
-	vector.DrawFilledCircle(dst, 187, 62, 50, color.RGBA{174, 133, 121, 255}, false)
-	fill(dst, 0, 83, mapPreviewWidth, 59, color.RGBA{52, 111, 137, 255})
-	for i := 0; i < 10; i++ {
-		fill(dst, float32((i*73)%204), 93+float32(i*5), 30+float32((i%4)*7), 2, color.RGBA{113, 163, 169, 255})
-	}
-	fill(dst, 0, 137, mapPreviewWidth, 47, color.RGBA{134, 105, 117, 255})
-	fill(dst, 0, 137, mapPreviewWidth, 2, color.RGBA{178, 145, 123, 255})
-	silhouette := color.RGBA{10, 12, 24, 255}
-	for i := 0; i < 8; i++ {
-		fill(dst, 43+float32(i*2), 56+float32(i*10), 5, 13, silhouette)
-	}
-	for _, leaf := range [...]struct{ x, y, w, h float32 }{
-		{22, 48, 51, 5}, {15, 53, 28, 4}, {43, 42, 36, 6},
-		{26, 39, 24, 5}, {55, 51, 27, 5}, {30, 56, 15, 6},
-	} {
-		fill(dst, leaf.x, leaf.y, leaf.w, leaf.h, silhouette)
-	}
-	fill(dst, 219, 109, 3, 43, silhouette)
-	fill(dst, 211, 106, 19, 4, silhouette)
-	fill(dst, 204, 110, 33, 4, silhouette)
-	fill(dst, 197, 114, 47, 5, silhouette)
-	fill(dst, 0, 0, mapPreviewWidth, mapPreviewHeight, render.Premul(9, 9, 19, 219))
-
-	// Keep the lock readable over the darkened scene.
-	fill(dst, 121, 58, 30, 4, menuGold)
-	fill(dst, 117, 62, 6, 20, menuGold)
-	fill(dst, 149, 62, 6, 20, menuGold)
-	fill(dst, 112, 79, 48, 31, color.RGBA{158, 102, 114, 255})
-	fill(dst, 112, 79, 48, 25, menuGold)
-	fill(dst, 130, 86, 12, 8, menuInk)
-	fill(dst, 134, 93, 4, 7, menuInk)
-}
-
-func drawUnknownPreview(dst *ebiten.Image) {
-	fill(dst, 0, 0, mapPreviewWidth, mapPreviewHeight, color.RGBA{31, 29, 54, 255})
-	for x := 16; x < mapPreviewWidth-12; x += 16 {
-		for y := 16; y < mapPreviewHeight-12; y += 16 {
-			fill(dst, float32(x), float32(y), 1, 1, color.RGBA{85, 69, 110, 255})
-		}
-	}
-	fill(dst, 101, 53, 78, 80, menuInk)
-	fill(dst, 97, 49, 78, 80, color.RGBA{74, 56, 102, 255})
-	fill(dst, 99, 51, 74, 76, color.RGBA{47, 40, 74, 255})
-	fill(dst, 97, 49, 22, 2, guideLilac)
-	mark := [...]string{".###.", "#...#", "....#", "...#.", "..#..", ".....", "..#.."}
-	drawPixelLettering(dst, mark[:], 123, 70, 6, color.RGBA{116, 81, 157, 255})
-	drawPixelLettering(dst, mark[:], 121, 66, 6, guideLilac)
 }

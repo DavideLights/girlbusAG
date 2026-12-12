@@ -42,6 +42,16 @@ const (
 	SFXShieldBreak
 	SFXKeyPickup
 	SFXChestOpen
+	SFXNote0
+	SFXNote1
+	SFXNote2
+	SFXNote3
+	SFXVolley
+	SFXPen
+	SFXSpray
+	SFXWipe
+	SFXPortal
+	SFXBell
 	sfxCount
 )
 
@@ -263,4 +273,16 @@ func (e *Engine) PlaySFX(id SFXID) {
 		p.Play()
 		e.lastPlayed[id] = now
 	}
+}
+
+// SetPace keeps the synth beat aligned with slowed simulation time.
+func (e *Engine) SetPace(scale float64) {
+	e.synth.mu.Lock()
+	defer e.synth.mu.Unlock()
+	e.synth.pace = scale
+}
+func (e *Engine) SetCampus(active bool) {
+	e.synth.mu.Lock()
+	e.synth.campus = active
+	e.synth.mu.Unlock()
 }

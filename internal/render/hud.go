@@ -84,34 +84,44 @@ func (r *Renderer) drawHUD(screen *ebiten.Image, w *game.World) {
 
 // DrawHUDAndOverlays renders the HUD, diegetic controls, and active modal.
 func (r *Renderer) DrawHUDAndOverlays(screen *ebiten.Image, w *game.World) {
-	r.drawTopHUDBar(screen, w)
+	if w.Trial != nil {
+		r.campusTrial(screen, w.Trial)
+		return
+	}
+	if w.Lab {
+		r.campusLab(screen, w)
+		return
+	}
+	if !w.TutorialMode {
+		r.drawTopHUDBar(screen, w)
+	}
 
-	subBarY := float32(29)
+	subBarY := float32(42)
 	if w.TutorialMode {
 		r.drawTutorialSandboxBar(screen, w)
 		subBarY = 70
 	} else {
 		r.drawCenterStatusBanner(screen, w)
 	}
-	streakY := subBarY
-	if r.drawBossKeyBadge(screen, w, subBarY) {
-		streakY += 23
+	if notificationsVisible(w) {
+		streakY := subBarY
+		if r.drawBossKeyBadge(screen, w, subBarY) {
+			streakY += 23
+		}
+		r.drawStreakBadge(screen, w, streakY)
+		toastY := notificationTop(w, subBarY)
+		if !r.drawChallengeToast(screen, toastY) {
+			r.drawRelicToast(screen, w, toastY)
+		}
+		r.drawRelicTray(screen, w, subBarY)
 	}
-	r.drawStreakBadge(screen, w, streakY)
-
-	toastY := subBarY + 26
-	if r.drawChallengeToast(screen, toastY) {
-		toastY += 39
-	}
-	r.drawRelicToast(screen, w, toastY)
-	r.drawRelicTray(screen, w, subBarY)
 
 	r.drawBottomHotbarDock(screen, w)
 
 	if r.playingActive && !w.PendingLevelUp && !w.ShopMenu.Active && !w.SlotModal.Active {
 		r.drawDiegeticStopUI(screen, w, r.lastCamX, r.lastCamY)
 		r.drawCriticalOffscreenArrows(screen, w)
-		if w.QuipTimer > 0 && w.QuipText != "" {
+		if w.QuipTimer > 0 && w.QuipText != "" && w.FocusedStop() == nil && !w.TutorialMode {
 			r.drawArcadeQuipBanner(screen, w)
 		}
 	}
@@ -129,23 +139,19 @@ var (
 	runCream = color.RGBA{255, 240, 216, 255}
 	runMuted = color.RGBA{200, 181, 190, 255}
 	runInk   = color.RGBA{28, 19, 34, 255}
-	runPlum  = color.RGBA{37, 28, 45, 255}
-	runFace  = color.RGBA{48, 36, 56, 255}
-	runLine  = color.RGBA{102, 76, 104, 255}
-	runTeal  = color.RGBA{114, 226, 197, 255}
+	runPlum  = color.RGBA{40, 15, 48, 255}
+	runFace  = color.RGBA{68, 32, 83, 255}
+	runLine  = color.RGBA{120, 78, 129, 255}
+	runTeal  = color.RGBA{105, 255, 215, 255}
 	runCoral = color.RGBA{255, 136, 122, 255}
 	runGold  = color.RGBA{255, 209, 133, 255}
-	runLilac = color.RGBA{190, 143, 213, 255}
+	runLilac = color.RGBA{220, 147, 255, 255}
 	runSky   = color.RGBA{136, 194, 237, 255}
 	runPink  = color.RGBA{255, 153, 188, 255}
 )
 
 func drawRunPanel(screen *ebiten.Image, box game.Rect, face, border color.Color) {
-	x, y, w, h := box.X, box.Y, box.W, box.H
-	vector.DrawFilledRect(screen, x+2, y+3, w, h, Premul(20, 12, 27, 182), false)
-	vector.DrawFilledRect(screen, x+1, y, w-2, h, border, false)
-	vector.DrawFilledRect(screen, x, y+1, w, h-2, border, false)
-	vector.DrawFilledRect(screen, x+1, y+1, w-2, h-2, face, false)
+	DrawPixelFrame(screen, box, face, border)
 }
 
 func drawRunMeter(screen *ebiten.Image, x, y, width, height, fraction float32, accent color.RGBA) {
@@ -162,100 +168,71 @@ func (r *Renderer) drawRunCentered(screen *ebiten.Image, label string, centerX f
 }
 
 func (r *Renderer) drawTopHUDBar(screen *ebiten.Image, w *game.World) {
-	const cashX = 395
-	cash := fmt.Sprintf("$%d", w.Player.Cash)
-	hp := fmt.Sprintf("%d/%d", w.Player.HP, w.Player.MaxHP)
-	hpX := max(466, cashX+textPixelWidth(cash, 1)+27)
-	hpDivider := float32(hpX - 23)
-	hpWidth := max(textPixelWidth(hp, 1), textPixelWidth("SALUTE", 1))
-	xpDivider := float32(hpX + hpWidth + 8)
-	hpTint := runPink
-	if w.Player.HP <= 2 {
-		hpTint = runCoral
+	p := &w.Player
+	// Hearts collapse to a counter when upgrades outgrow the row.
+	n := min(p.MaxHP, 8)
+	for i := 0; i < n; i++ {
+		tint := color.RGBA{255, 68, 108, 255}
+		if i*p.MaxHP >= p.HP*n {
+			tint = runLine
+		}
+		emblem(screen, heartMark, 8+float32(i*17), 4, 1, tint)
 	}
-	vector.DrawFilledRect(screen, 0, 0, game.ScreenWidth, 24, Premul(37, 28, 45, 248), false)
-	vector.DrawFilledRect(screen, 0, 24, game.ScreenWidth, 2, runInk, false)
-	vector.DrawFilledRect(screen, 0, 24, game.ScreenWidth, 1, runLine, false)
-	for _, segment := range [...]struct {
-		left, right float32
-		accent      color.RGBA
-	}{
-		{0, 136, runTeal}, {136, 270, runCoral}, {270, 378, runSky},
-		{378, hpDivider, runGold}, {hpDivider, xpDivider, hpTint}, {xpDivider, game.ScreenWidth, runLilac},
-	} {
-		width := segment.right - segment.left
-		vector.DrawFilledRect(screen, segment.left+1, 0, width-1, 23, PremulColor(segment.accent, 21), false)
-		vector.DrawFilledRect(screen, segment.left+1, 23, width-1, 1, PremulColor(segment.accent, 118), false)
-		vector.DrawFilledRect(screen, segment.left, 4, 1, 16, runLine, false)
+	hpX := 10 + 17*n
+	if p.MaxHP > 8 {
+		r.drawTextColored(screen, fmt.Sprintf("%d/%d", p.HP, p.MaxHP), hpX, 3, runCream)
 	}
-
 	chronos := float32(0)
-	if w.Player.ChronosMax > 0 {
-		chronos = w.Player.ChronosMeter / w.Player.ChronosMax
+	if p.ChronosMax > 0 {
+		chronos = p.ChronosMeter / p.ChronosMax
 	}
-	chronosColor := runTeal
-	chronosHint := "SHIFT/Q"
-	if w.Player.ChronosActive {
-		chronosColor = runGold
-		chronosHint = "ATTIVO"
+	tone := runTeal
+	hint := r.controlHint(r.Keys[5], "LT")
+	if p.ChronosActive {
+		tone = runGold
+		hint = "ON"
 	}
-	r.DrawSpriteIcon(screen, assets.SpriteIconBolt, 12, 5, 1)
-	r.drawTextColored(screen, "CHRONOS", 27, -2, chronosColor)
-	r.drawTextColored(screen, chronosHint, 87, -2, runMuted)
-	drawRunMeter(screen, 28, 15, 96, 6, chronos, chronosColor)
+	drawRunPanel(screen, game.Rect{X: 6, Y: 20, W: 122, H: 16}, runPlum, runLilac)
+	r.drawTextColored(screen, "CHRONOS", 12, 20, runCream)
+	hintWidth := max(20, textPixelWidth(hint, 1)+6)
+	drawRunMeter(screen, 58, 24, 68-float32(hintWidth), 8, chronos, tone)
+	r.drawRunCentered(screen, hint, 126-float32(hintWidth/2), 20, tone)
 
-	r.drawTextColored(screen, "RICERCATO", 146, -2, runCoral)
-	for i := 0; i < 5; i++ {
-		x := 148 + float32(i)*14
-		if i < w.Police.Stars {
-			r.DrawSpriteIcon(screen, assets.SpriteIconStarWanted, x, 11, 1)
-		} else {
-			r.drawSpriteIconTinted(screen, assets.SpriteIconStarWanted, x, 11, 1, Premul(201, 181, 199, 135))
-		}
-	}
-	r.drawTextColored(screen, fmt.Sprintf("%d/5", w.Police.Stars), 225, 10, runCream)
-	if w.Police.Stars > 0 {
-		multiplier, _ := w.Police.XPAndCashMultiplier()
-		tint := runGold
-		if w.Police.Stars >= 4 {
-			tint = runCoral
-		}
-		r.drawTextColored(screen, fmt.Sprintf("%.1fx", multiplier), 225, -2, tint)
-	}
-
+	// Leave clear gaps between information groups so the street shows through.
+	drawRunPanel(screen, game.Rect{X: 201, Y: 3, W: 68, H: 20}, runPlum, runGold)
+	r.DrawSpriteIcon(screen, assets.SpriteIconCoin, 206, 7, 1)
+	r.drawRunCentered(screen, fmt.Sprintf("$%d", p.Cash), 242, 5, runGold)
+	drawRunPanel(screen, game.Rect{X: 280, Y: 2, W: 80, H: 24}, runPlum, runPink)
 	elapsed := int(w.RunTime)
-	runTime := fmt.Sprintf("%02d:%02d", elapsed/60, elapsed%60)
-	tier := fmt.Sprintf("FASE %d", w.DifficultyTier)
-	timerWidth := textPixelWidth(runTime, 2)
-	if timerWidth+5+textPixelWidth(tier, 1) > 102 {
-		tier = fmt.Sprintf("F%d", w.DifficultyTier)
+	timeText := fmt.Sprintf("%02d:%02d", elapsed/60, elapsed%60)
+	if len(timeText) == 5 {
+		drawClock(screen, timeText)
+	} else {
+		r.drawRunCentered(screen, timeText, 320, 6, runCream)
 	}
-	timerX := 323 - (timerWidth+5+textPixelWidth(tier, 1))/2
-	r.drawScaledText(screen, runTime, timerX, -3, 2, runCream, runInk)
-	r.drawTextColored(screen, tier, timerX+timerWidth+5, 4, runSky)
-
-	r.DrawSpriteIcon(screen, assets.SpriteIconCoin, cashX-15, 6, 1)
-	r.drawTextColored(screen, "CASSA", cashX, -2, runGold)
-	r.drawTextColored(screen, cash, cashX, 10, runCream)
-
-	r.DrawSpriteIcon(screen, assets.SpriteIconHeartFull, float32(hpX-15), 6, 1)
-	r.drawTextColored(screen, "SALUTE", hpX, -2, hpTint)
-	r.drawTextColored(screen, hp, hpX, 10, hpTint)
-
-	xpX := xpDivider + 12
-	xpRight := float32(626)
-	if r.showFPS {
-		xpRight = 602
-		r.drawRunCentered(screen, fmt.Sprintf("%.0f", ebiten.ActualFPS()), 621, 4, runMuted)
-	}
-	level := fmt.Sprintf("LIV %d", w.Player.Level)
-	r.drawTextColored(screen, level, int(xpX), -1, runCream)
-	r.drawTextColored(screen, "XP", int(xpRight)-12, -1, runLilac)
+	drawRunPanel(screen, game.Rect{X: 371, Y: 3, W: 128, H: 20}, runPlum, runLilac)
+	r.drawTextColored(screen, fmt.Sprintf("FASE %d", w.DifficultyTier), 378, 5, runSky)
+	r.drawTextColored(screen, fmt.Sprintf("LV %d", p.Level), 423, 5, runCream)
 	xp := float32(0)
-	if w.Player.NextLevelXP > 0 {
-		xp = float32(w.Player.XP) / float32(w.Player.NextLevelXP)
+	if p.NextLevelXP > 0 {
+		xp = float32(p.XP) / float32(p.NextLevelXP)
 	}
-	drawRunMeter(screen, xpX, 15, xpRight-xpX, 6, xp, runLilac)
+	drawRunMeter(screen, 461, 9, 32, 8, xp, runLilac)
+	for i := 0; i < 5; i++ {
+		tint := runLine
+		if i < w.Police.Stars {
+			tint = runGold
+		}
+		emblem(screen, starMark, 540+float32(i*19), 5, 1, tint)
+	}
+	if w.Police.Stars > 0 {
+		mult, _ := w.Police.XPAndCashMultiplier()
+		r.drawRunCentered(screen, fmt.Sprintf("%.1fx", mult), 520, 5, runGold)
+	}
+	if r.showFPS {
+		r.drawRunCentered(screen, fmt.Sprintf("%.0f FPS", ebiten.ActualFPS()), 604, 23, runCream)
+	}
+
 }
 
 func relicIconKey(rk game.RelicKind) string {
@@ -281,28 +258,32 @@ func (r *Renderer) drawRelicTray(screen *ebiten.Image, w *game.World, y float32)
 	const badgeSize = float32(20)
 	x := float32(8)
 	hovered := -1
-	hoveredX := float32(0)
+	hoveredX, hoveredY := float32(0), y
 
 	for i, owned := range w.Player.Relics {
 		if !owned {
 			continue
 		}
+		if x+badgeSize > 128 {
+			x = 8
+			y += badgeSize + 3
+		}
 		box := game.Rect{X: x, Y: y, W: badgeSize, H: badgeSize}
 		edge := runLine
 		if box.Contains(r.mouseScreenX, r.mouseScreenY) {
 			edge = runGold
-			hovered, hoveredX = i, x
+			hovered, hoveredX, hoveredY = i, x, y
 		}
 		drawRunPanel(screen, box, runPlum, edge)
 		r.DrawSpriteIcon(screen, relicIconKey(game.RelicKind(i)), x+2, y+2, 1)
 		x += badgeSize + 3
 	}
 
-	if hovered >= 0 {
+	if hovered >= 0 && r.toastTimer <= 0 && r.relicToastTimer <= 0 {
 		spec := game.GetRelicSpec(game.RelicKind(hovered))
 		width := float32(max(textPixelWidth(spec.Name, 1), textPixelWidth(spec.Desc, 1)) + 20)
 		tipX := min(hoveredX, float32(game.ScreenWidth)-width-8)
-		tip := game.Rect{X: tipX, Y: y + 25, W: width, H: 32}
+		tip := game.Rect{X: tipX, Y: max(hoveredY+25, notificationTop(w, y)), W: width, H: 32}
 		drawRunPanel(screen, tip, runPlum, runGold)
 		r.drawTextColored(screen, spec.Name, int(tip.X+10), int(tip.Y+1), runGold)
 		r.drawTextColored(screen, spec.Desc, int(tip.X+10), int(tip.Y+16), runCream)
@@ -320,40 +301,7 @@ func (r *Renderer) drawRunNotice(screen *ebiten.Image, label string, centerX, y 
 func (r *Renderer) drawCenterStatusBanner(screen *ebiten.Image, w *game.World) {
 	const centerX = float32(game.ScreenWidth / 2)
 	if w.Boss.Active {
-		box := game.Rect{X: centerX - 150, Y: 28, W: 300, H: 21}
-		drawRunPanel(screen, box, runPlum, runLine)
-		r.drawTextColored(screen, "BOSS", int(box.X+8), int(box.Y+3), runCoral)
-		name := w.Boss.Name
-		if w.BossRushMode {
-			name = fmt.Sprintf("%s  %d/6", name, w.BossesDefeated+1)
-		}
-		r.drawTextColored(screen, name, int(box.X+42), int(box.Y+3), runCream)
-		shieldCount := w.Boss.MaxShields
-		if shieldCount < 1 {
-			shieldCount = 3
-		}
-		r.drawTextColored(screen, "SCUDI", int(box.X+188), int(box.Y+3), runMuted)
-		for i := 0; i < shieldCount; i++ {
-			x := box.X + box.W - 8 - float32(shieldCount-i)*20
-			y := box.Y + 7
-			vector.DrawFilledRect(screen, x, y, 17, 8, runInk, false)
-			if i < w.Boss.Shields {
-				vector.DrawFilledRect(screen, x+1, y, 15, 7, runCoral, false)
-				vector.DrawFilledRect(screen, x+2, y, 13, 1, runGold, false)
-			} else {
-				vector.DrawFilledRect(screen, x+1, y+3, 15, 1, runLine, false)
-			}
-		}
-
-		hint := game.BossGimmickHint(w.Boss.Kind)
-		hw := float32(textPixelWidth(hint, 1) + 20)
-		hbox := game.Rect{X: centerX - hw*0.5, Y: 50, W: hw, H: 15}
-		hedge := runLine
-		if w.BossIntroTimer > 0 && int(r.tick*8)%2 == 0 {
-			hedge = runGold
-		}
-		drawRunPanel(screen, hbox, runInk, hedge)
-		r.drawRunCentered(screen, hint, centerX, int(hbox.Y), runGold)
+		r.drawBossTicket(screen, w)
 		return
 	}
 
@@ -367,6 +315,14 @@ func (r *Renderer) drawCenterStatusBanner(screen *ebiten.Image, w *game.World) {
 		}
 		title := game.DistrictEventTitle(w.DistrictEvent.Active, w.DistrictEvent.FlashmobArch)
 		sub := game.DistrictEventSubtitle(w.DistrictEvent.Active, w.DistrictEvent.FlashmobArch, w.DistrictEvent.FreeSlotSpinAvailable)
+		if w.IsCampus() && w.DistrictEvent.Active == game.DistrictEventZTLJam {
+			title = "CAMBIO D'ORA"
+			sub = "Aree bus riservate / Premi x4 e una stella"
+		}
+		if w.IsCampus() && w.DistrictEvent.Active == game.DistrictEventFlashmob {
+			title = "FLASHMOB"
+			sub = "In arrivo / " + game.CampusNames[w.DistrictEvent.FlashmobArch]
+		}
 		remSec := max(0, int(math.Ceil(float64(w.DistrictEvent.Timer))))
 		timerLbl := fmt.Sprintf("%ds", remSec)
 		frac := float32(0)
@@ -414,26 +370,18 @@ func (r *Renderer) drawCenterStatusBanner(screen *ebiten.Image, w *game.World) {
 		return
 	}
 
-	totalBosses := len(w.BossSchedule)
-	if totalBosses > 0 {
-		if w.BossScheduleIdx < len(w.BossScheduleTimes) {
-			rem := max(0, int(w.BossScheduleTimes[w.BossScheduleIdx]-w.RunTime))
-			label := fmt.Sprintf("BOSS %d/%d  /  PROSSIMO %02d:%02d", w.BossesDefeated, totalBosses, rem/60, rem%60)
-			accent := runTeal
-			if w.RunTime < 6.5 && w.BossesDefeated == 0 {
-				label = fmt.Sprintf("BATTI %d BOSS  /  PRIMO BOSS TRA %02d:%02d", totalBosses, rem/60, rem%60)
-				accent = runGold
-			}
-			r.drawRunNotice(screen, label, centerX, 28, accent)
-		} else if w.Victory {
-			label := fmt.Sprintf("OVERDRIVE  /  BOSS BATTUTI %d", w.BossesDefeated)
-			r.drawRunNotice(screen, label, centerX, 28, runGold)
+	if w.ExpressTime > 0 && w.ActiveStopCount() == 0 {
+		r.drawRunNotice(screen, fmt.Sprintf("PASS %ds  /  Altra intesa, bus diretto", int(math.Ceil(float64(w.ExpressTime)))), centerX, 28, runTeal)
+		return
+	}
+	if !w.FirstBoardingDone && w.ActiveStopCount() == 0 && w.RunTime < 25 {
+		if w.IsCampus() {
+			r.drawRunNotice(screen, r.controlHint("1-4  Scegli il ritratto  /  Clic sul bersaglio", "RB  Cambia ritratto  /  RT  Lancia"), centerX, 28, runGold)
+			return
 		}
+		r.drawRunNotice(screen, r.controlHint("1-4  Scegli il ritratto  /  Clic o "+r.Keys[6], "RB  Cambia ritratto  /  RT  Lancia"), centerX, 28, runGold)
 	}
 
-	if !w.TutorialMode && !w.Boss.Active && w.DistrictEvent.Active == game.DistrictEventNone && !w.FirstBoardingDone && w.RunTime < 25.0 {
-		r.drawRunNotice(screen, "MIRA UNA RAGAZZA + CLICK SX  /  SPAZIO = DASH-PARRY", centerX, 48, runGold)
-	}
 }
 
 func (r *Renderer) drawArcadeQuipBanner(screen *ebiten.Image, w *game.World) {
@@ -496,7 +444,7 @@ func (r *Renderer) drawBossKeyBadge(screen *ebiten.Image, w *game.World, y float
 	if box.Contains(r.mouseScreenX, r.mouseScreenY) {
 		tipText := "APRI UN BAULE NEON NELLA MAPPA!"
 		tw := float32(textPixelWidth(tipText, 1) + 20)
-		tip := game.Rect{X: game.ScreenWidth - tw - 8, Y: y + 23, W: tw, H: 19}
+		tip := game.Rect{X: game.ScreenWidth - tw - 8, Y: max(y+46, w.StopSafeTopY()+4), W: tw, H: 19}
 		drawRunPanel(screen, tip, runPlum, runGold)
 		r.drawTextColored(screen, tipText, int(tip.X+10), int(tip.Y+1), runCream)
 	}
@@ -549,54 +497,6 @@ func (r *Renderer) drawRelicToast(screen *ebiten.Image, w *game.World, y float32
 	r.drawTextColored(screen, r.relicToastDesc, int(box.X+31), int(y+15), runCream)
 }
 
-func (r *Renderer) drawTutorialSandboxBar(screen *ebiten.Image, w *game.World) {
-	box := game.Rect{X: 8, Y: 28, W: 624, H: 36}
-	drawRunPanel(screen, box, runPlum, runLine)
-	vector.DrawFilledRect(screen, box.X+1, box.Y+1, 3, box.H-2, runTeal, false)
-
-	var tip string
-	switch w.TutorialStep {
-	case 0:
-		tip = "1/4  BATTI 4 BOSS IN PARTITA  /  WASD + CLICK SX PER LANCIARE"
-	case 1:
-		tip = "2/4  ENTRA NEL CERCHIO, COMPLETA MINIGIOCO E COMBO BUS"
-	case 2:
-		tip = "3/4  AVVICINATI E CLICCA SU SLOT 777 O DISTRIBUTORE"
-	default:
-		tip = "4/4  IN PARTITA BATTI 4 BOSS PER VINCERE"
-	}
-	r.drawTextColored(screen, tip, 19, 28, runCream)
-
-	checkpoints := [...]struct {
-		label string
-		done  bool
-	}{
-		{"MOVIMENTO", w.TutMoved},
-		{"FERMATA", w.TutThrewStop},
-		{"COMBO BUS", w.TutBoardedBus},
-		{"SHOP/SLOT", w.TutUsedSlotOrShop},
-	}
-	x := float32(20)
-	for _, checkpoint := range checkpoints {
-		tint := runMuted
-		if checkpoint.done {
-			tint = runTeal
-			vector.DrawFilledRect(screen, x, 51, 1, 2, runTeal, false)
-			vector.DrawFilledRect(screen, x+1, 53, 1, 1, runTeal, false)
-			vector.DrawFilledRect(screen, x+2, 52, 1, 1, runTeal, false)
-			vector.DrawFilledRect(screen, x+3, 50, 1, 2, runTeal, false)
-			vector.DrawFilledRect(screen, x+4, 49, 1, 1, runTeal, false)
-		} else {
-			vector.StrokeRect(screen, x+0.5, 49.5, 4, 4, 1, runLine, false)
-		}
-		r.drawTextColored(screen, checkpoint.label, int(x+10), 44, tint)
-		x += 91
-	}
-
-	r.drawRunButton(screen, TutorialGuideRect(), "GUIDA", runTeal, true, false)
-	r.drawRunButton(screen, TutorialExitRect(), "MENU", runCoral, true, false)
-}
-
 func (r *Renderer) drawRunButton(screen *ebiten.Image, box game.Rect, label string, accent color.RGBA, enabled, primary bool) {
 	face, edge, tint := runFace, runLine, runCream
 	hovered := box.Contains(r.mouseScreenX, r.mouseScreenY)
@@ -620,11 +520,12 @@ func (r *Renderer) drawRunButton(screen *ebiten.Image, box game.Rect, label stri
 }
 
 func (r *Renderer) drawCriticalOffscreenArrows(screen *ebiten.Image, w *game.World) {
-	safeTop := w.StopSafeTopY()
+	safeTop := w.StopSafeTopY() + 4
+	markers := edgeMarkers{areas: r.actionAreas(w)}
 	if w.Boss.Active {
-		r.drawOffscreenEdgeArrow(screen, w.Boss.X, w.Boss.Y, safeTop, "BOSS", runCoral)
+		r.drawOffscreenEdgeArrow(screen, &markers, w.Boss.X, w.Boss.Y, safeTop, "BOSS", runCoral)
 	}
-	if w.Player.BossKeys > 0 && len(w.Chests) > 0 {
+	if w.Player.BossKeys > 0 && len(w.Chests) > 0 && w.FocusedStop() == nil {
 		bestIdx := -1
 		bestD2 := float32(1e12)
 		for i := range w.Chests {
@@ -640,7 +541,7 @@ func (r *Renderer) drawCriticalOffscreenArrows(screen *ebiten.Image, w *game.Wor
 		}
 		if bestIdx >= 0 {
 			ch := &w.Chests[bestIdx]
-			r.drawOffscreenEdgeArrow(screen, ch.X, ch.Y, safeTop, "BAULE", runGold)
+			r.drawOffscreenEdgeArrow(screen, &markers, ch.X, ch.Y, safeTop, "BAULE", runGold)
 		}
 	}
 	if w.Player.HP <= 2 && len(w.HealPickups) > 0 {
@@ -656,12 +557,12 @@ func (r *Renderer) drawCriticalOffscreenArrows(screen *ebiten.Image, w *game.Wor
 		}
 		if bestIdx >= 0 {
 			hp := &w.HealPickups[bestIdx]
-			r.drawOffscreenEdgeArrow(screen, float32(hp.X), float32(hp.Y), safeTop, "CURA", runTeal)
+			r.drawOffscreenEdgeArrow(screen, &markers, float32(hp.X), float32(hp.Y), safeTop, "CURA", runTeal)
 		}
 	}
 }
 
-func (r *Renderer) drawOffscreenEdgeArrow(screen *ebiten.Image, wx, wy, safeTop float32, label string, accent color.RGBA) {
+func (r *Renderer) drawOffscreenEdgeArrow(screen *ebiten.Image, markers *edgeMarkers, wx, wy, safeTop float32, label string, accent color.RGBA) {
 	if wx >= r.lastCamX+12 && wx <= r.lastCamX+game.ScreenWidth-12 &&
 		wy >= r.lastCamY+26 && wy <= r.lastCamY+game.ScreenHeight-48 {
 		return
@@ -679,7 +580,7 @@ func (r *Renderer) drawOffscreenEdgeArrow(screen *ebiten.Image, wx, wy, safeTop 
 
 	const marginX = float32(18)
 	minY := safeTop + 11
-	const maxY = float32(game.ScreenHeight - 58)
+	const maxY = float32(game.ScreenHeight - 65)
 
 	tX := float32(1e9)
 	if dx > 0 {
@@ -703,6 +604,11 @@ func (r *Renderer) drawOffscreenEdgeArrow(screen *ebiten.Image, wx, wy, safeTop 
 
 	mx := clampF(cx+dx*t, marginX, game.ScreenWidth-marginX)
 	my := clampF(cy+dy*t, minY, maxY)
+	var ok bool
+	mx, my, ok = markers.place(mx, my, minY, maxY)
+	if !ok {
+		return
+	}
 	ang := math.Atan2(float64(dy), float64(dx))
 
 	pulse := float32(0.5 + 0.5*math.Sin(float64(r.tick*10.0)))
@@ -722,7 +628,7 @@ func (r *Renderer) drawOffscreenEdgeArrow(screen *ebiten.Image, wx, wy, safeTop 
 
 	bw := float32(textPixelWidth(label, 1.0) + 10)
 	px := clampF(mx-float32(math.Cos(ang))*16-bw*0.5, 4, game.ScreenWidth-bw-4)
-	py := clampF(my-float32(math.Sin(ang))*14-7, safeTop, game.ScreenHeight-62)
+	py := clampF(my-float32(math.Sin(ang))*14-7, safeTop, game.ScreenHeight-68)
 	box := game.Rect{X: float32(math.Round(float64(px))), Y: float32(math.Round(float64(py))), W: bw, H: 14}
 	drawRunPanel(screen, box, runPlum, accent)
 	r.drawTextColored(screen, label, int(box.X+5), int(box.Y-1), runCream)
@@ -745,12 +651,11 @@ func (r *Renderer) drawFilledTriangle(screen *ebiten.Image, x1, y1, x2, y2, x3, 
 }
 
 func (r *Renderer) drawOffscreenIndicators(screen *ebiten.Image, w *game.World, camX, camY float32) {
-	// Active BusStops offscreen pointers (Boss & low-HP Heal arrows render in DrawHUDAndOverlays)
-	for i := range w.Stops {
-		st := &w.Stops[i]
-		if st.Active && !st.BusRushTriggered {
+	if st := w.FocusedStop(); st != nil {
+		if !st.PlayerInside {
 			r.drawEdgeMarker(screen, st.X, st.Y, camX, camY, "FERMATA", archetypeColor(st.Arch))
 		}
+		return
 	}
 	// Nearest VendingShop offscreen marker when player has cash >= Espresso cost
 	if w.Player.Cash >= game.EspressoHealCost && len(w.Shops) > 0 {
@@ -845,55 +750,90 @@ func (r *Renderer) drawEdgeMarker(screen *ebiten.Image, wx, wy, camX, camY float
 	r.drawTextColored(screen, label, int(bx+4), int(by-1), col)
 }
 
+// The space beside the route selector stays clear of the active play area.
+func (r *Renderer) drawJourney(d *ebiten.Image, w *game.World, dock game.Rect) {
+	y := dock.Y
+	for _, x := range [...]float32{4, 550} {
+		drawRunPanel(d, game.Rect{X: x, Y: y, W: 86, H: dock.H}, runPlum, runLine)
+	}
+	r.drawRunCentered(d, "PUNTI", 47, int(y+2), runGold)
+	score := fmt.Sprint(w.Score)
+	if textPixelWidth(score, 2) <= 78 {
+		r.drawScaledText(d, score, 47-textPixelWidth(score, 2)/2, int(y+14), 2, runCream, runInk)
+	} else {
+		r.drawRunCentered(d, score, 47, int(y+20), runCream)
+	}
+	total := len(w.BossSchedule)
+	label := fmt.Sprintf("BOSS  %d/%d", w.BossesDefeated, total)
+	remaining := "IN CORSO"
+	if w.OverdriveActive {
+		label = "ONDA"
+		remaining = fmt.Sprint(w.OverdriveWave)
+	} else if !w.Boss.Active {
+		if w.BossRushMode {
+			remaining = fmt.Sprintf("tra %ds", max(0, int(math.Ceil(float64(w.NextBossRushTimer)))))
+		} else if w.BossScheduleIdx < len(w.BossScheduleTimes) {
+			sec := max(0, int(math.Ceil(float64(w.BossScheduleTimes[w.BossScheduleIdx]-w.RunTime))))
+			remaining = fmt.Sprintf("tra %02d:%02d", sec/60, sec%60)
+		} else {
+			remaining = "FATTO!"
+		}
+	}
+	r.drawRunCentered(d, label, 593, int(y+2), runCoral)
+	if total > 0 && !w.OverdriveActive {
+		for i := 0; i < total; i++ {
+			c := runLine
+			if i < w.BossesDefeated {
+				c = runTeal
+			} else if i == w.BossesDefeated && w.Boss.Active {
+				c = runCoral
+			}
+			vector.DrawFilledRect(d, 557+float32(i*72/total), y+19, float32(72/total-2), 3, c, false)
+		}
+	}
+	r.drawRunCentered(d, remaining, 593, int(y+24), runCream)
+}
+
 func (r *Renderer) drawBottomHotbarDock(screen *ebiten.Image, w *game.World) {
 	first := HotbarSlotRect(0)
 	last := HotbarSlotRect(int(game.ArchCount) - 1)
 	dock := game.Rect{X: 94, Y: first.Y - 4, W: 452, H: first.H + 8}
-	drawRunPanel(screen, dock, runPlum, runLine)
+	drawRunPanel(screen, dock, runPlum, runPink)
 	vector.DrawFilledRect(screen, dock.X+7, dock.Y+dock.H-2, dock.W-14, 1, runInk, false)
 
-	r.DrawSpriteIcon(screen, assets.SpriteIconMouseWheel, first.X-26, first.Y+2, 1)
-	r.drawTextColored(screen, "1-4", int(first.X-27), int(first.Y+19), runMuted)
-
-	routes := [...]struct {
-		label, stop, rider string
-		accent             color.RGBA
-	}{
-		{"EMO", assets.SpriteStopEmo, assets.SpriteGirlEmo0, runLilac},
-		{"UNI", assets.SpriteStopStudent, assets.SpriteGirlStudent0, runSky},
-		{"KAWAII", assets.SpriteStopKawaii, assets.SpriteGirlKawaii0, runPink},
-		{"GYARU", assets.SpriteStopGyaru, assets.SpriteGirlGyaru0, runTeal},
+	if !w.TutorialMode {
+		r.drawJourney(screen, w, dock)
+	}
+	if r.PadActive {
+		r.drawTextColored(screen, "RB", int(first.X-24), int(first.Y+11), runCream)
+	} else {
+		r.DrawSpriteIcon(screen, assets.SpriteIconMouseWheel, first.X-26, first.Y+2, 1)
+		r.drawTextColored(screen, "1-4", int(first.X-27), int(first.Y+19), runMuted)
 	}
 
-	for i, route := range routes {
+	for i, tint := range campusInk {
 		box := HotbarSlotRect(i)
 		x, y := box.X, box.Y
-		accent := route.accent
 		selected := w.Player.SelectedStopArch == game.Archetype(i)
-		face, edge := runPlum, runLine
+		face := color.RGBA{tint.R / 3, tint.G / 4, tint.B / 3, 255}
+		edge := tint
 		if selected {
-			face, edge = runFace, accent
-		} else if box.Contains(r.mouseScreenX, r.mouseScreenY) {
-			face, edge = runFace, runMuted
+			edge = runCream
+			face = color.RGBA{tint.R / 2, tint.G / 2, tint.B / 2, 255}
+		}
+		if box.Contains(r.mouseScreenX, r.mouseScreenY) {
+			edge = runCream
 		}
 		drawRunPanel(screen, box, face, edge)
-		labelTint := runCream
+		r.DrawStopFace(screen, w.IsCampus(), i, x+36, y+12, 1)
+		r.drawRunCentered(screen, StopLabel(w.IsCampus(), i), x+36, int(y+21), runCream)
+		r.drawTextColored(screen, fmt.Sprint(i+1), int(x+6), int(y+2), runCream)
 		if selected {
-			vector.DrawFilledRect(screen, x+1, y+1, box.W-2, box.H-2, PremulColor(accent, 38), false)
-			labelTint = accent
+			for j := float32(0); j < 4; j++ {
+				vector.DrawFilledRect(screen, x+31+j, y-4+j, 10-j*2, 1, runGold, false)
+			}
+			vector.DrawFilledRect(screen, x+15, y+36, 42, 2, runGold, false)
 		}
-		vector.DrawFilledRect(screen, x+2, y+2, 14, 12, accent, false)
-		r.drawScaledText(screen, fmt.Sprint(i+1), int(x+6), int(y), 1, runInk, color.Transparent)
-		r.drawTextColored(screen, route.label, int(x+21), int(y), labelTint)
-
-		vector.DrawFilledRect(screen, x+12, y+27, 47, 1, accent, false)
-		vector.DrawFilledRect(screen, x+33, y+25, 5, 5, accent, false)
-		vector.DrawFilledRect(screen, x+34, y+26, 3, 3, face, false)
-		if selected {
-			vector.DrawFilledRect(screen, x+26, y+35, 20, 2, accent, false)
-		}
-		r.drawHotbarSprite(screen, route.stop, x+8, y+16, 20)
-		r.drawHotbarSprite(screen, route.rider, x+43, y+16, 20)
 	}
 
 	active, capacity := w.ActiveStopCount(), w.Player.EffectiveMaxStops()
@@ -906,9 +846,9 @@ func (r *Renderer) drawBottomHotbarDock(screen *ebiten.Image, w *game.World) {
 		ready -= clampF(w.Player.StopCooldownTimer/cooldown, 0, 1)
 	}
 	if active >= capacity {
-		label, accent = "FERMATE MAX", runCoral
+		label, accent = "IN USO", runGold
 	} else if !canThrow {
-		label, accent = "RICARICA", runGold
+		label, accent = fmt.Sprintf("%.1f s", w.Player.StopCooldownTimer), runGold
 	} else if capacity >= 2 {
 		charges := w.Player.StopCharges
 		if charges <= 0 && w.Player.StopCooldownTimer <= 0 {
@@ -917,7 +857,11 @@ func (r *Renderer) drawBottomHotbarDock(screen *ebiten.Image, w *game.World) {
 		label = fmt.Sprintf("CARICHE %d/%d", charges, capacity)
 	}
 
-	r.DrawSpriteIcon(screen, assets.SpriteIconMouseLMB, statusX, first.Y+1, 1)
+	if r.PadActive {
+		r.drawTextColored(screen, "RT", int(statusX), int(first.Y), runCream)
+	} else {
+		r.DrawSpriteIcon(screen, assets.SpriteIconMouseLMB, statusX, first.Y+1, 1)
+	}
 	r.drawTextColored(screen, label, int(statusX+18), int(first.Y), accent)
 	usage := fmt.Sprintf("%d/%d", active, capacity)
 	r.drawTextColored(screen, usage, int(statusX+2), int(first.Y+19), runCream)
@@ -928,22 +872,8 @@ func (r *Renderer) drawBottomHotbarDock(screen *ebiten.Image, w *game.World) {
 		label := fmt.Sprintf("PUNIZIONE  /  %.0fs", w.Player.GroundedTimer)
 		r.drawRunNotice(screen, label, game.ScreenWidth/2, first.Y-24, runCoral)
 	} else if capacity >= 2 && canThrow && active > 0 {
-		r.drawRunNotice(screen, "[F / LMB] 2A FERMATA PRONTA!", game.ScreenWidth/2, first.Y-24, runTeal)
+		r.drawRunNotice(screen, r.controlHint("Seconda fermata pronta  /  "+r.Keys[6]+" o clic", "Seconda fermata pronta  /  RT"), game.ScreenWidth/2, first.Y-24, runTeal)
 	}
-}
-
-func (r *Renderer) drawHotbarSprite(screen *ebiten.Image, key string, x, y, size float32) {
-	if r.sprites == nil {
-		return
-	}
-	sprite := r.sprites.Get(key)
-	if sprite == nil {
-		return
-	}
-	op := ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
-	op.GeoM.Scale(float64(size)/float64(sprite.Bounds().Dx()), float64(size)/float64(sprite.Bounds().Dy()))
-	op.GeoM.Translate(float64(x), float64(y))
-	screen.DrawImage(sprite, &op)
 }
 
 func upgradeTheme(kind game.UpgradeKind) (iconKey string, accent color.RGBA) {
@@ -990,7 +920,7 @@ func (r *Renderer) drawLevelUpModal(screen *ebiten.Image, w *game.World) {
 
 	level := fmt.Sprintf("LIVELLO %02d", w.Player.Level)
 	r.drawTextColored(screen, level, 579-textPixelWidth(level, 1), 45, runTeal)
-	r.drawRunCentered(screen, "CLICK SX O TASTI 1-3", game.ScreenWidth/2, 75, runCream)
+	r.drawRunCentered(screen, r.controlHint("CLICK SX O TASTI 1-3", "CROCE + A  /  SCEGLI"), game.ScreenWidth/2, 75, runCream)
 
 	for i, card := range w.UpgradeChoices {
 		ticket := LevelUpCardRect(i)
@@ -1152,8 +1082,8 @@ func (r *Renderer) drawShopModal(screen *ebiten.Image, w *game.World) {
 		r.drawRunCentered(screen, fmt.Sprintf("$%d", item.price), priceBox.X+priceBox.W/2, int(y+7), priceAccent)
 	}
 
-	r.drawRunCentered(screen, "CLICK SX O TASTI 1-4 PER ACQUISTARE", 320, 252, runMuted)
-	r.drawRunButton(screen, ShopCloseRect(), "[ESC] CHIUDI", runCoral, true, false)
+	r.drawRunCentered(screen, r.controlHint("CLICK SX O TASTI 1-4 PER ACQUISTARE", "CROCE + A  /  ACQUISTA     B  /  ESCI"), 320, 252, runMuted)
+	r.drawRunButton(screen, ShopCloseRect(), r.controlHint("[ESC] CHIUDI", "[B] CHIUDI"), runCoral, true, false)
 }
 
 func slotSymbolMeta(sym int) (iconKey string, label string, clr color.RGBA) {
@@ -1249,17 +1179,17 @@ func (r *Renderer) drawSlotModal(screen *ebiten.Image, w *game.World) {
 
 	cost := w.CurrentSlotCost()
 	spinning := w.SlotModal.Spinning
-	label := fmt.Sprintf("[SPAZIO] GIRA  $%d", cost)
+	label := fmt.Sprintf("[%s] GIRA  $%d", r.controlHint("SPAZIO", "A"), cost)
 	canSpin := !spinning && w.Player.Cash >= cost
 	if cost == 0 {
-		label = "[SPAZIO] GIRA GRATIS!"
+		label = r.controlHint("[SPAZIO] GIRA GRATIS!", "[A] GIRA GRATIS!")
 		canSpin = !spinning
 	}
 	if spinning {
 		label = "GIRANDO..."
 	}
 	r.drawRunButton(screen, SlotSpinRect(), label, runGold, canSpin, true)
-	r.drawRunButton(screen, SlotCloseRect(), "[ESC] ESCI", runCoral, !spinning, false)
+	r.drawRunButton(screen, SlotCloseRect(), r.controlHint("[ESC] ESCI", "[B] ESCI"), runCoral, !spinning, false)
 }
 
 func drawRunWrappedText(r *Renderer, screen *ebiten.Image, text string, centerX float32, y, columns int, tint color.Color) {
@@ -1282,4 +1212,22 @@ func drawRunWrappedText(r *Renderer, screen *ebiten.Image, text string, centerX 
 	if line != "" {
 		r.drawRunCentered(screen, line, centerX, y, tint)
 	}
+}
+
+func (r *Renderer) controlHint(normal, pad string) string {
+	if r.PadActive {
+		return pad
+	}
+	return normal
+}
+
+func (r *Renderer) MovementKeys() string {
+	label := ""
+	for _, k := range r.Keys[:4] {
+		if len(k) > 1 {
+			return "TASTI"
+		}
+		label += k
+	}
+	return label
 }

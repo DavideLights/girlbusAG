@@ -42,6 +42,10 @@ const (
 	PropCarYellow
 	PropCarMint
 	PropCarVanCyber
+	PropFlorist
+	PropRadio
+	PropGranita
+	PropBooks
 )
 
 // MapProp represents a placed architectural, foliage, or street-furniture prop in the city district.
@@ -84,12 +88,16 @@ type AimFeedback struct {
 	ClampedX, ClampedY float32
 	InRange            bool
 	IsPerfectDrop      bool
-	SynergyCount       int
-	HookCandidateCount int
-	VIPCount           int
-	InZTL              bool
-	InBusBay           bool
-	PreviewRadius      float32
+	// Candidates describe the whole circle. Targets are the actual reserved seats, nearest first.
+	Targets                   [12]int
+	Seats, Matches, RidersVIP int
+	IncludesBoss, Decoy       bool
+	SynergyCount              int
+	HookCandidateCount        int
+	VIPCount                  int
+	InZTL                     bool
+	InBusBay                  bool
+	PreviewRadius             float32
 }
 
 // DistrictLayout holds the static stratified topology generated for the 1280x720 city district.
@@ -122,8 +130,8 @@ type MapDef struct {
 // DefaultDistrictMap returns the canonical District 01 MapDef wrapping BuildDistrictLayout().
 func DefaultDistrictMap() MapDef {
 	return MapDef{
-		ID:            "neon_center",
-		NameIT:        "Centro Neon",
+		ID:            CityID,
+		NameIT:        Lines[0].Name,
 		SubtitleIT:    "Quartiere Notturno & Naviglio",
 		Width:         ArenaWidth,
 		Height:        ArenaHeight,
@@ -298,14 +306,14 @@ func BuildDistrictLayout() DistrictLayout {
 		LightSource{X: 1096, Y: 98, Radius: 72, Kind: LightLantern, R: 255, G: 210, B: 138, Intensity: 0.72},
 	)
 
-	for _, cx := range []float32{294, 1016, 1234} {
+	for _, spot := range [][2]float32{{294, 92}, {121, 395}, {1195, 310}} {
 		props = append(props, MapProp{
 			Kind:       PropCatsClutter,
-			X:          cx,
-			Y:          92,
+			X:          spot[0],
+			Y:          spot[1],
 			W:          24,
 			H:          20,
-			SortY:      112,
+			SortY:      spot[1] + 20,
 			Solid:      false,
 			CastShadow: true,
 		})
@@ -525,6 +533,20 @@ func BuildDistrictLayout() DistrictLayout {
 		})
 	}
 
+	// Four distinct stalls. Only the counter blocks movement; leave the aisles clear.
+	for _, k := range []struct {
+		kind    PropKind
+		x, y    float32
+		r, g, b uint8
+	}{
+		{PropFlorist, 406, 228, 255, 124, 99},
+		{PropRadio, 800, 230, 202, 96, 255},
+		{PropGranita, 141, 300, 75, 255, 218},
+		{PropBooks, 806, 431, 255, 173, 85},
+	} {
+		props = append(props, MapProp{Kind: k.kind, X: k.x, Y: k.y, W: 96, H: 64, SortY: k.y + 62, Solid: true, CollideRect: Rect{k.x + 10, k.y + 31, 76, 30}, CastShadow: true})
+		lights = append(lights, LightSource{X: k.x + 48, Y: k.y + 47, Kind: LightShopWindow, Radius: 86, R: k.r, G: k.g, B: k.b, Intensity: 1})
+	}
 	layout.Props = props
 	layout.Lights = lights
 	return layout

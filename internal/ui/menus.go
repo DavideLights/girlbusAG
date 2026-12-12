@@ -17,24 +17,45 @@ func (m *Manager) drawPaused(dst *ebiten.Image, r *render.Renderer, w *game.Worl
 	menuBoard(dst, 32, 32, 245, 294, menuCoral)
 	menuBoard(dst, 290, 32, 318, 294, menuTeal)
 	menuHeading(dst, r, "Pausa", 49, 49)
-	restart := "RIAVVIA RUN"
+	restart := "RICOMINCIA"
 	if w != nil && w.TutorialMode {
 		restart = "RIAVVIA TUTORIAL"
 	}
-	labels := [...]string{"RIPRENDI", restart, "GUIDA & TUTORIAL", "OPZIONI", "MENU PRINCIPALE"}
+	labels := [...]string{"RIPRENDI", restart, "TUTORIAL", "OPZIONI", "TORNA ALLA HOME"}
 	for i, label := range labels {
+		if m.confirmExit != 0 && m.confirmExit == i {
+			label = "CONFERMA E PERDI LA RUN"
+		}
 		rect := pauseButtonRect(i)
 		style := m.buttonStyle(i, rect, mx, my)
 		style.primary = i == 0
 		drawMenuButton(dst, r, rect, label, style)
+		if m.confirmExit == 0 {
+			m.icon(dst, [...]int{homePlay, iconRestart, homeGuide, homeOptions, iconHouse}[i], rect.X+17, rect.Y+16, .5)
+		}
 	}
-	r.DrawTextColored(dst, "ESC  Riprendi", 49, 302, menuMuted)
+	hint := "ESC  Riprendi"
+	if m.confirmExit != 0 {
+		hint = "ESC  Annulla"
+	}
+	r.DrawTextColored(dst, hint, 49, 302, menuMuted)
+	tab := mapToggleRect()
+	label := "< STATO >"
+	if m.showStats {
+		label = "< MAPPA >"
+	}
+	style := m.buttonStyle(-1, tab, mx, my)
+	drawMenuButton(dst, r, tab, label, style)
+	if !m.showStats && w != nil {
+		m.drawDistrict(dst, r, w)
+		return
+	}
 	menuHeading(dst, r, "Stato run", 305, 49)
 	if w == nil {
 		return
 	}
 	if w.TutorialMode {
-		menuChip(dst, r, "CAMPO DI PROVA", 493, 55, 98, menuTeal)
+		menuChip(dst, r, "CAMPO DI PROVA", 493, 298, 98, menuTeal)
 	}
 	mins, secs := int(w.RunTime)/60, int(w.RunTime)%60
 	for i, stat := range [...]struct{ label, value string }{
@@ -48,7 +69,7 @@ func (m *Manager) drawPaused(dst *ebiten.Image, r *render.Renderer, w *game.Worl
 		centerText(dst, r, stat.label, x, 92, 91, menuMuted)
 		centerText(dst, r, fitText(stat.value, 84), x, 111, 91, menuCream)
 	}
-	r.DrawTextColored(dst, fmt.Sprintf("Passeggere %d    Boss %d    Ricarica %.1fs", w.GirlsBoarded, w.BossesDefeated, w.Player.EffectiveStopCooldown()), 307, 138, menuTeal)
+	r.DrawTextColored(dst, fmt.Sprintf("A bordo %d    Boss %d    Ricarica %.1fs", w.GirlsBoarded, w.BossesDefeated, w.Player.EffectiveStopCooldown()), 307, 138, menuTeal)
 	fill(dst, 305, 163, 288, 1, menuRule)
 	r.DrawTextColored(dst, "RELIQUIE ATTIVE", 307, 166, menuGold)
 	count := 0
@@ -71,13 +92,14 @@ func (m *Manager) drawPaused(dst *ebiten.Image, r *render.Renderer, w *game.Worl
 func (m *Manager) drawOptions(dst *ebiten.Image, r *render.Renderer, save *meta.SaveData, mx, my float32) {
 	screenShade(dst, 186)
 	menuBoard(dst, 90, 16, 460, 328, menuTeal)
-	menuHeading(dst, r, "Opzioni", 107, 22)
+	m.icon(dst, homeOptions, 115, 34, .75)
+	menuHeading(dst, r, "Opzioni", 141, 20)
 	fill(dst, 109, 53, 423, 1, menuRule)
 
 	settings := save.Settings
 	filters := [...]string{"Pixel Crisp", "Warm CRT", "VHS Noir"}
-	rows := [...]string{"Filtro video", "Volume generale", "Musica", "Effetti sonori", "Schermo intero", "Vibrazione schermo", "Mostra FPS", "Chronos (Shift / Q)", "Controllo frecce"}
-	accents := [...]color.RGBA{guideSky, menuGold, menuGold, menuGold, guideSky, guideSky, guideSky, menuTeal, menuTeal}
+	rows := [...]string{"Filtro video", "Volume generale", "Musica", "Effetti sonori", "Schermo intero", "Vibrazione schermo", "Mostra FPS", "Chronos (Shift / " + r.Keys[5] + ")", "Pannello azioni", "Effetti ridotti", "Mostra area vulnerabile", "Velocità partita", "Zona morta stick"}
+	accents := [...]color.RGBA{guideSky, menuGold, menuGold, menuGold, guideSky, guideSky, guideSky, menuTeal, menuTeal, guideLilac, guideLilac, guideLilac, menuTeal}
 	for i, label := range rows {
 		rect := optionsRowRect(i)
 		style := m.buttonStyle(i, rect, mx, my)
@@ -91,9 +113,17 @@ func (m *Manager) drawOptions(dst *ebiten.Image, r *render.Renderer, save *meta.
 		if style.focused || style.hovered {
 			fill(dst, rect.X, rect.Y, 3, rect.H, accent)
 		}
-		r.DrawTextColored(dst, label, int(rect.X+12), int(rect.Y+4), menuCream)
+		r.DrawTextColored(dst, label, int(rect.X+12), int(rect.Y+1), menuCream)
 
 		switch i {
+		case 9, 10:
+			drawMenuSwitch(dst, r, rect.X+332, rect.Y+1, []bool{settings.Calm, settings.HitMarker}[i-9])
+		case 11, 12:
+			value := []string{"100%  Arcade", "85%  Comoda", "70%  Relax"}[settings.Pace]
+			if i == 12 {
+				value = []string{"22%  Standard", "12%  Sensibile", "32%  Ampia"}[settings.Deadzone]
+			}
+			menuChip(dst, r, value, rect.X+222, rect.Y+1, 172, accent)
 		case 0, 7, 8:
 			value := filters[settings.FilterMode]
 			if i == 7 {
@@ -102,12 +132,9 @@ func (m *Manager) drawOptions(dst *ebiten.Image, r *render.Renderer, save *meta.
 					value = "Attiva / disattiva"
 				}
 			} else if i == 8 {
-				value = "Pad nel riquadro"
-				if settings.DirInputMode == meta.DirModeAroundStop {
-					value = "Attorno alla fermata"
-				}
+				value = [...]string{"Vicino ad Alfredo", "A destra", "A sinistra"}[settings.PanelPosition()]
 			}
-			menuChip(dst, r, value, rect.X+222, rect.Y+4, 172, accent)
+			menuChip(dst, r, value, rect.X+222, rect.Y+1, 172, accent)
 			menuChevron(dst, rect.X+405, rect.Y+9, menuMuted)
 		case 1, 2, 3:
 			value := *optionVolume(&settings, i)
@@ -120,14 +147,14 @@ func (m *Manager) drawOptions(dst *ebiten.Image, r *render.Renderer, save *meta.
 			}
 			fill(dst, barX+width-2, barY-3, 4, 10, menuCream)
 			pct := fmt.Sprintf("%d%%", int(value*100+0.5))
-			r.DrawTextColored(dst, pct, int(rect.X+410)-render.TextPixelWidth(pct, 1), int(rect.Y+4), menuGold)
+			r.DrawTextColored(dst, pct, int(rect.X+410)-render.TextPixelWidth(pct, 1), int(rect.Y+1), menuGold)
 		case 4, 5, 6:
 			flags := [...]bool{settings.Fullscreen, settings.ScreenShake, settings.ShowFPS}
-			drawMenuSwitch(dst, r, rect.X+332, rect.Y+4, flags[i-4])
+			drawMenuSwitch(dst, r, rect.X+332, rect.Y+1, flags[i-4])
 		}
 	}
 	r.DrawTextColored(dst, "A / D regola   Mouse trascina", 108, 308, menuMuted)
-	back := optionsRowRect(9)
+	back := optionsRowRect(13)
 	style := m.buttonStyle(9, back, mx, my)
 	style.accent = menuTeal
 	drawMenuButton(dst, r, back, "SALVA E TORNA", style)
@@ -148,34 +175,52 @@ func drawMenuSwitch(dst *ebiten.Image, r *render.Renderer, x, y float32, on bool
 func (m *Manager) drawControls(dst *ebiten.Image, r *render.Renderer, mx, my float32) {
 	screenShade(dst, 186)
 	menuBoard(dst, 25, 18, 590, 326, menuTeal)
-	menuHeading(dst, r, "Comandi", 38, 24)
+	m.icon(dst, homeControls, 51, 36, .75)
+	menuHeading(dst, r, "Comandi", 77, 22)
 	r.DrawTextColored(dst, "MOUSE E TASTIERA", 484, 35, menuMuted)
 	fill(dst, 38, 58, 564, 1, menuRule)
 
-	items := [...]struct{ key, desc string }{
-		{"WASD", "Muovi Alfredo"},
-		{"SPAZIO / DX", "Dash e Dash-Parry"},
-		{"SHIFT / Q", "Attiva Chronos"},
-		{"CLICK SX / F", "Mira e lancia la fermata"},
-		{"ROTELLA / 1-4", "Cambia tipo di fermata"},
-		{"CLICK SX", "Minigiochi e combo"},
-		{"R / E", "Richiama / interagisci"},
-		{"ESC / P", "Pausa / chiudi il menu"},
+	labels := [...]string{"Su", "Sinistra", "Giù", "Destra", "Dash  /  mouse DX", "Chronos  /  Shift", "Lancio  /  mouse SX", "Richiama", "Interagisci", "Fermata  /  rotella"}
+	for i, name := range labels {
+		b := bindingRect(i)
+		style := m.buttonStyle(i, b, mx, my)
+		face, c := menuSurface, menuCream
+		if style.focused || style.hovered {
+			face = menuRaised
+			c = menuTeal
+		}
+		key := r.Keys[i]
+		if m.capturing && i == m.SelectedIdx {
+			key = "..."
+			c = menuGold
+		}
+		fill(dst, b.X, b.Y, b.W, b.H, face)
+		r.DrawKeycap(dst, key, b.X+4, b.Y+3, 72, 22, menuPanel, c, false)
+		r.DrawTextColored(dst, name, int(b.X+86), int(b.Y+6), c)
 	}
-	for i, item := range items {
-		x := 38 + float32(i/4)*286
-		y := 72 + float32(i%4)*39
-		fill(dst, x, y, 278, 33, menuSurface)
-		r.DrawKeycap(dst, item.key, x+4, y+5, 88, 23, menuPanel, menuRule, false)
-		r.DrawTextColored(dst, item.desc, int(x+99), int(y+8), menuCream)
+	hint := "Seleziona un comando per cambiarlo. I tasti già usati si scambiano."
+	if m.capturing {
+		hint = "Premi una lettera, Spazio o Tab. Esc annulla."
 	}
-	fill(dst, 38, 232, 564, 63, menuSurface)
-	fill(dst, 38, 232, 3, 63, menuGold)
-	r.DrawTextColored(dst, "FRECCE / IJKL", 49, 238, menuGold)
-	r.DrawTextColored(dst, "Direzioni nei minigiochi e nelle combo.", 49, 253, menuCream)
-	r.DrawTextColored(dst, "Il gamepad supporta mira twin-stick, croce direzionale e tasti frontali.", 49, 270, menuMuted)
-	back := controlsBackRect()
-	drawMenuButton(dst, r, back, "INDIETRO [ESC]", m.buttonStyle(0, back, mx, my))
+	if m.invalidKey {
+		hint = "Tasto riservato. Usa una lettera diversa da IJKL e P, Spazio o Tab."
+	}
+	r.DrawTextColored(dst, hint, 38, 227, menuGold)
+	r.DrawTextColored(dst, "Frecce / IJKL o mouse per le combo. Esc / P per la pausa.", 38, 248, menuCream)
+	r.DrawTextColored(dst, "Pad: RT lancio, LB dash, LT Chronos, RB cambia, Start pausa, croce + A scegli.", 38, 269, menuMuted)
+	for i, label := range []string{"RIPRISTINA", "INDIETRO [ESC]"} {
+		b := bindingRect(i + 10)
+		drawMenuButton(dst, r, b, label, m.buttonStyle(i+10, b, mx, my))
+	}
+}
+func bindingRect(i int) game.Rect {
+	if i == 11 {
+		return controlsBackRect()
+	}
+	if i == 10 {
+		return game.Rect{X: 38, Y: 305, W: 132, H: 26}
+	}
+	return game.Rect{X: 38 + float32(i/5)*286, Y: 65 + float32(i%5)*32, W: 278, H: 28}
 }
 
 func (m *Manager) drawEndRun(dst *ebiten.Image, r *render.Renderer, save *meta.SaveData, victory bool, mx, my float32) {
@@ -185,6 +230,12 @@ func (m *Manager) drawEndRun(dst *ebiten.Image, r *render.Renderer, save *meta.S
 		accent, title = menuGold, "Corsa completata"
 		if m.LastWorldStats.BossRush {
 			title = "Boss Rush completata"
+		}
+	}
+	if m.LastWorldStats.Campus {
+		title = "Campus · Fine"
+		if victory {
+			title = "Campus · Vittoria"
 		}
 	}
 	menuBoard(dst, 36, 12, 568, 336, accent)
@@ -208,11 +259,22 @@ func (m *Manager) drawEndRun(dst *ebiten.Image, r *render.Renderer, save *meta.S
 	scoreText := fitText(fmt.Sprint(stats.Score), 118)
 	r.DrawScaledText(dst, scoreText, 62, 80, 2, menuCream, menuInk)
 	fill(dst, 305, 71, 1, 34, menuRule)
-	r.DrawTextColored(dst, "RECORD PERSONALE", 318, 70, menuMuted)
+	recTitle := "RECORD LINEA 01"
+	if stats.Campus {
+		recTitle = "RECORD LINEA 02"
+	} else if stats.BossRush {
+		recTitle = "RECORD BOSS RUSH"
+	}
+	r.DrawTextColored(dst, recTitle, 318, 70, menuMuted)
+	if stats.Campus {
+		full := int(stats.RunTime + stats.TrialTime)
+		r.DrawTextColored(dst, "CON PROVE", 203, 70, menuMuted)
+		r.DrawTextColored(dst, fmt.Sprintf("%02d:%02d", full/60, full%60), 203, 88, menuCream)
+	}
 	bestScore := 0
 	selectedTitle := ""
 	if save != nil {
-		bestScore = save.Profile.BestScore
+		bestScore = save.Profile.Records[stats.RecordID].Score
 		selectedTitle = save.Profile.SelectedTitle
 	}
 	r.DrawTextColored(dst, fmt.Sprint(bestScore), 318, 88, menuGold)
@@ -229,7 +291,10 @@ func (m *Manager) drawEndRun(dst *ebiten.Image, r *render.Renderer, save *meta.S
 		{"TIER", fmt.Sprint(stats.Tier), menuCream},
 		{"PASSEGGERI", fmt.Sprint(stats.GirlsBoarded), menuCream},
 		{"BOSS", fmt.Sprint(stats.Bosses), menuCream},
-		{"STREAK / MAX *", fmt.Sprintf("x%d / %d*", stats.MaxStreak, stats.PeakWanted), menuGold},
+		{"SERIE / MAX *", fmt.Sprintf("x%d / %d*", stats.MaxStreak, stats.PeakWanted), menuGold},
+	}
+	if stats.Campus {
+		metrics[0].label = "ATRIO"
 	}
 	for i, metric := range metrics {
 		x := 50 + float32(i)*109
@@ -242,9 +307,9 @@ func (m *Manager) drawEndRun(dst *ebiten.Image, r *render.Renderer, save *meta.S
 	drawEndRunBuildColumn(dst, r, stats)
 	drawEndRunRightColumn(dst, r, stats, m.RunUnlocks)
 
-	labels := []string{"RIGIOCA [R]", "MENU PRINCIPALE"}
+	labels := []string{"RIGIOCA [R]", "TORNA ALLA HOME"}
 	if victory {
-		labels = []string{"CONTINUA OVERDRIVE", "NUOVA RUN", "MENU PRINCIPALE"}
+		labels = []string{"CONTINUA OVERDRIVE", "NUOVA RUN", "TORNA ALLA HOME"}
 	}
 	for i, label := range labels {
 		rect := endRunButtonRect(i, len(labels))
@@ -259,25 +324,14 @@ func drawEndRunBuildColumn(dst *ebiten.Image, r *render.Renderer, stats RunSumma
 	fill(dst, 50, 157, 3, 142, menuTeal)
 	r.DrawTextColored(dst, "RIEPILOGO BUILD", 60, 159, menuTeal)
 
-	archs := [...]struct {
-		kind  game.Archetype
-		label string
-		col   color.RGBA
-	}{
-		{game.ArchEmo, "EMO", render.ColEmo},
-		{game.ArchStudent, "UNI", render.ColStudent},
-		{game.ArchKawaii, "POP", render.ColKawaii},
-		{game.ArchGyaru, "5G", render.ColGyaru},
-	}
-	for i, arch := range archs {
+	for i, col := range []color.RGBA{guideLilac, guideSky, menuCoral, menuTeal} {
 		bx := 60 + float32(i)*62
-		fill(dst, bx, 176, 58, 20, menuPanel)
-		fill(dst, bx, 176, 58, 2, arch.col)
-		r.DrawTextColored(dst, arch.label, int(bx+5), 179, arch.col)
-		cnt := fmt.Sprint(stats.BoardedByArch[arch.kind])
-		r.DrawTextColored(dst, cnt, int(bx+53)-render.TextPixelWidth(cnt, 1), 179, menuCream)
+		fill(dst, bx, 175, 58, 23, menuPanel)
+		fill(dst, bx, 175, 58, 1, col)
+		r.DrawStopFace(dst, stats.Campus, i, bx+16, 186, 1)
+		cnt := fmt.Sprint(stats.BoardedByArch[i])
+		r.DrawTextColored(dst, cnt, int(bx+54)-render.TextPixelWidth(cnt, 1), 179, menuCream)
 	}
-
 	r.DrawTextColored(dst, "RELIQUIE", 60, 201, menuMuted)
 	relicX := float32(116)
 	relicCount := 0
@@ -353,7 +407,7 @@ func drawEndRunRightColumn(dst *ebiten.Image, r *render.Renderer, stats RunSumma
 		return
 	}
 
-	r.DrawTextColored(dst, "HIGHLIGHTS RUN", 336, 159, guideSky)
+	r.DrawTextColored(dst, "LA TUA CORSA", 336, 159, guideSky)
 	highlights := [...]struct {
 		label string
 		value string
@@ -372,6 +426,10 @@ func drawEndRunRightColumn(dst *ebiten.Image, r *render.Renderer, stats RunSumma
 	fill(dst, 336, 254, 244, 1, menuRule)
 	tip1 := "TIP: Le zone ZTL pagano di piu,"
 	tip2 := "ma attirano la polizia. Usa il Dash!"
+	if stats.Campus {
+		tip1 = "Intesa al 90%? Cambia ritratto."
+		tip2 = "Fai intesa entro 8 s per il bus diretto."
+	}
 	if stats.BossRush {
 		tip1 = "TIP: In Boss Rush alterna Chronos"
 		tip2 = "e Dash per spezzare gli scudi!"

@@ -242,8 +242,8 @@ func TestJSONRoundTripAndNormalize(t *testing.T) {
 	if orig.Settings.FilterMode != FilterVHS {
 		t.Fatalf("FilterMode = %d, want %d", orig.Settings.FilterMode, FilterVHS)
 	}
-	if orig.Settings.DirInputMode != DirModeAroundStop {
-		t.Fatalf("DirInputMode = %d, want %d", orig.Settings.DirInputMode, DirModeAroundStop)
+	if orig.Settings.DirInputMode != DirModeLeft {
+		t.Fatalf("DirInputMode = %d, want %d", orig.Settings.DirInputMode, DirModeLeft)
 	}
 	if orig.Settings.MasterVol != 0 {
 		t.Fatalf("MasterVol = %v, want 0", orig.Settings.MasterVol)
@@ -273,7 +273,7 @@ func TestJSONRoundTripAndNormalize(t *testing.T) {
 	orig.Settings.Fullscreen = true
 	orig.Settings.ShowFPS = true
 	orig.Settings.ChronosToggle = true
-	orig.Settings.DirInputMode = DirModeAroundStop
+	orig.Settings.DirInputMode = DirModeLeft
 	orig.Profile.UnlockedChallenges["full_bus"] = true
 	orig.Profile.UnlockedChallenges["all_synergies"] = true
 	orig.Profile.UnlockedChallenges["chaos_king_5star"] = true
@@ -295,7 +295,7 @@ func TestJSONRoundTripAndNormalize(t *testing.T) {
 	}
 	loaded.Normalize()
 
-	if loaded.Settings.FilterMode != FilterOff || !loaded.Settings.Fullscreen || !loaded.Settings.ShowFPS || !loaded.Settings.ChronosToggle || loaded.Settings.DirInputMode != DirModeAroundStop {
+	if loaded.Settings.FilterMode != FilterOff || !loaded.Settings.Fullscreen || !loaded.Settings.ShowFPS || !loaded.Settings.ChronosToggle || loaded.Settings.DirInputMode != DirModeLeft {
 		t.Fatalf("unexpected loaded settings: %+v", loaded.Settings)
 	}
 	if loaded.Settings.MasterVol != 0.42 {
@@ -312,5 +312,26 @@ func TestJSONRoundTripAndNormalize(t *testing.T) {
 	}
 	if !loaded.Profile.IsBossDefeated(2) {
 		t.Fatalf("Boss 2 defeat did not survive JSON round-trip")
+	}
+}
+
+func TestComfortSettingsRoundtrip(t *testing.T) {
+	s := DefaultSaveData()
+	s.Settings.Calm = true
+	s.Settings.Keys[1] = "T"
+	s.Settings.Pace = 2
+	s.Settings.Deadzone = 1
+	s.Settings.HitMarker = true
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := DefaultSaveData()
+	if err = json.Unmarshal(b, &restored); err != nil {
+		t.Fatal(err)
+	}
+	restored.Normalize()
+	if s.Settings != restored.Settings {
+		t.Fatal(restored)
 	}
 }

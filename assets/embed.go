@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
+//go:embed sprites/characters/linea_*.png
 //go:embed sprites/characters/alfredo_*.png sprites/characters/girl_*.png sprites/characters/vip_aura.png
 //go:embed sprites/world/boss_*.png sprites/world/bullet_*.png sprites/world/bus_*.png sprites/world/chest_*.png sprites/world/police_*.png sprites/world/shop_*.png sprites/world/stop_*.png sprites/world/tile_*.png
 //go:embed sprites/map/building_*.png sprites/map/prop_*.png sprites/map/car_*.png sprites/map/tile_*.png
@@ -91,8 +92,8 @@ const (
 	SpriteChestOpen   = "sprites/world/chest_open.png"
 
 	// Bus & police
-	SpriteBusNeon       = "sprites/world/bus_neon.png"
-	SpriteBusGold       = "sprites/world/bus_gold.png"
+	SpriteBusNeon       = "sprites/world/bus_linea.png"
+	SpriteBusGold       = "sprites/world/bus_linea_gold.png"
 	SpritePoliceOfficer = "sprites/world/police_officer.png"
 	SpritePoliceCar     = "sprites/world/police_car.png"
 
@@ -455,7 +456,41 @@ func LoadSpriteBank() *SpriteBank {
 		}
 	}
 
+	// Keep existing UI sprite keys while sharing the new idle frames.
+	for key, name := range map[string]string{
+		SpriteGirlEmo0: "emo", SpriteGirlStudent0: "student", SpriteGirlGyaru0: "gyaru", SpriteGirlKawaii0: "kawaii", SpriteAlfredoIdle0: "alfredo",
+	} {
+		bank.images[key] = bank.Cast(name, 0)
+	}
+	for i := range playerNames {
+		bank.images[PlayerSkinSpriteKey(i, "idle_0")] = bank.PlayerFrame(i, 0)
+		bank.images[PlayerSkinSpriteKey(i, "idle_1")] = bank.PlayerFrame(i, 1)
+	}
+	for i, key := range [...]string{SpriteBossBestFriend, SpriteBossLover, SpriteBossProfessor, SpriteBossExecutive, SpriteBossRector, SpriteBossMom} {
+		bank.images[key] = bank.BossFrame(i, 0)
+	}
 	return bank
+}
+
+// Cast reads one of the strips produced by tools/cast.
+func (sb *SpriteBank) Cast(name string, frame int) *ebiten.Image {
+	return sb.GetSheetFrame("sprites/characters/linea_"+name+".png", frame, 40, 40)
+}
+
+var playerNames = [...]string{"alfredo", "drip", "banana", "chicken", "samurai"}
+var bossNames = [...]string{"amica", "amante", "prof", "dirigente", "rettrice", "mamma"}
+
+func (sb *SpriteBank) PlayerFrame(skin, frame int) *ebiten.Image {
+	if skin < 0 || skin >= len(playerNames) {
+		skin = 0
+	}
+	return sb.Cast(playerNames[skin], frame)
+}
+func (sb *SpriteBank) BossFrame(kind, frame int) *ebiten.Image {
+	if kind < 0 || kind >= len(bossNames) {
+		kind = 0
+	}
+	return sb.GetSheetFrame("sprites/characters/linea_"+bossNames[kind]+".png", frame, 48, 48)
 }
 
 // PlayerSkinSpriteKey returns the embedded sprite key for a player skin (0..4) and pose name.

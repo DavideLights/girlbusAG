@@ -1,17 +1,6 @@
 package game
 
-import (
-	"math"
-	"math/rand"
-)
-
-// Layout constants for the locked spawn-at-click minigame / combo UI box and its integrated pad.
-const (
-	StopPanelDirW  = float32(212.0)
-	StopPanelMaxH  = float32(78.0)
-	StopPadOffsetX = float32(170.0)
-	StopPadOffsetY = float32(37.0)
-)
+import "math/rand"
 
 // BusStop represents a deployed Neon Bus Stop shelter with tactical radius, back-glass shield,
 // hooked girls/boss tether, diegetic minigame, and 4-step boarding combo.
@@ -34,10 +23,6 @@ type BusStop struct {
 	InBusBay    bool
 	PerfectDrop bool
 
-	UIAnchorX  float32
-	UIAnchorY  float32
-	UIAnchored bool
-
 	HookedGirlIDs []int
 	HookedBoss    bool
 
@@ -52,32 +37,32 @@ type BusStop struct {
 	Minigame         MinigameState
 	Combo            ComboState
 	BusRushTriggered bool
+	CampusScore      int
 }
 
-// ComputeStopUIAnchor locks a BusStop's HUD panel beside the click position while preserving
-// generous clickable margins on all 4 sides for directional mouse actions.
-func ComputeStopUIAnchor(clickScreenX, clickScreenY, safeTopY float32) (float32, float32) {
-	var px float32
-	if clickScreenX <= float32(ScreenWidth)*0.52 {
-		px = clickScreenX + 26
-	} else {
-		px = clickScreenX - 26 - StopPanelDirW
-	}
-	py := clickScreenY - StopPanelMaxH*0.5
-
-	px = clamp32(px, 24, float32(ScreenWidth)-StopPanelDirW-28)
-	py = clamp32(py, safeTopY+12, float32(ScreenHeight)-StopPanelMaxH-58)
-	px = float32(math.Round(float64(px)))
-	py = float32(math.Round(float64(py)))
-	return px, py
+// DirectionOrigin follows Alfredo in screen space, independent of shake.
+// Near a map boundary reserve enough room for all four arrows and the HUD.
+func (w *World) DirectionOrigin() (float32, float32) {
+	return clamp32(w.Player.X-w.CameraX, 56, ScreenWidth-56),
+		clamp32(w.Player.Y-w.CameraY, w.StopSafeTopY()+55, ScreenHeight-105)
 }
 
-// PadCenter returns the locked screen-space center of this stop's 4-way directional pad.
-func (s *BusStop) PadCenter() (float32, float32) {
-	if s != nil && s.UIAnchored {
-		return s.UIAnchorX + StopPadOffsetX, s.UIAnchorY + StopPadOffsetY
+// FocusedStop is shared by controls, simulation and prompts. Only point
+// back to the closest outside stop when no stop accepts input.
+func (w *World) FocusedStop() *BusStop {
+	var best *BusStop
+	var distance float32
+	for i := range w.Stops {
+		st := &w.Stops[i]
+		if !st.Active || st.BusRushTriggered {
+			continue
+		}
+		d := distSq(w.Player.X, w.Player.Y, st.X, st.Y)
+		if best == nil || (st.PlayerInside && !best.PlayerInside) || (st.PlayerInside == best.PlayerInside && d < distance) {
+			best, distance = st, d
+		}
 	}
-	return FixedPadCenterX, FixedPadCenterY
+	return best
 }
 
 // NewBusStop constructs an active BusStop at (x, y) using Alfredo's current range multiplier.
@@ -137,14 +122,15 @@ func (s *BusStop) ActivateSynergy() {
 
 // NeonBus is the unstoppable neon express bus summoned at Combo completion.
 type NeonBus struct {
-	Active       bool
-	X, Y         float32
-	TargetStopID int
-	Speed        float32
-	Arch         Archetype
-	InZTL        bool
-	Synergy      bool
-	Collected    bool
+	Active              bool
+	X, Y                float32
+	TargetStopID        int
+	PortalIn, PortalOut float32
+	Speed               float32
+	Arch                Archetype
+	InZTL               bool
+	Synergy             bool
+	Collected           bool
 }
 
 // NewNeonBus spawns a NeonBus streaking from the left edge along stop.Y.

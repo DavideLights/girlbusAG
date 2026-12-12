@@ -11,23 +11,37 @@ import (
 
 // World is the complete, deterministic pure-Go game simulation state.
 type World struct {
-	Player       Player
-	Stops        []BusStop
-	Girls        []Girl
-	Bullets      BulletPool
-	Police       PoliceSystem
-	Boss         Boss
-	Buses        []NeonBus
-	ZTLZones     []Rect
-	Shops        []VendingShop
-	SlotMachines []SlotMachine
-	Chests       []NeonChest
-	Popups       []FloatingText
-	Telegraphs   []TelegraphLine
-	Express      []ExpressLine
-	WaveRings    []WaveRing
-	Slipstreams  []BusSlipstream
-	HealPickups  []HealPickup
+	Trial                  *CampusTrial
+	Lab                    bool
+	LabBest                [ArchCount]int
+	lastWord               string
+	lastPhrase             int
+	TrialTime, ExpressTime float32
+	ExpressFrom            Archetype
+	TrialBest              [4]int
+	Stamps                 [4]DistrictCat
+	StampsFound            int
+	Encore                 float32
+	emergencyUsed          bool
+	Cats                   []DistrictCat
+	CatsFound              int
+	Player                 Player
+	Stops                  []BusStop
+	Girls                  []Girl
+	Bullets                BulletPool
+	Police                 PoliceSystem
+	Boss                   Boss
+	Buses                  []NeonBus
+	ZTLZones               []Rect
+	Shops                  []VendingShop
+	SlotMachines           []SlotMachine
+	Chests                 []NeonChest
+	Popups                 []FloatingText
+	Telegraphs             []TelegraphLine
+	Express                []ExpressLine
+	WaveRings              []WaveRing
+	Slipstreams            []BusSlipstream
+	HealPickups            []HealPickup
 
 	Props         []MapProp
 	Lights        []LightSource
@@ -37,6 +51,7 @@ type World struct {
 	CrosswalkRows []int
 	CanalY        float32
 	BoardwalkY    float32
+	Line          LineRules
 	MapID         string
 	MapName       string
 	ChestSpots    [][2]float32
@@ -121,7 +136,9 @@ func NewWorldWithSeed(seed int64) *World {
 
 // NewWorldWithOptions creates a deterministic game World for normal or Boss Rush mode.
 func NewWorldWithOptions(seed int64, bossRush bool) *World {
-	mapDef := DefaultDistrictMap()
+	return newDistrict(seed, bossRush, DefaultDistrictMap())
+}
+func newDistrict(seed int64, bossRush bool, mapDef MapDef) *World {
 	layout := mapDef.Layout
 	rng := rand.New(rand.NewSource(seed))
 
@@ -138,23 +155,23 @@ func NewWorldWithOptions(seed int64, bossRush bool) *World {
 	copy(chestSpots, mapDef.ChestSpots)
 
 	w := &World{
-		Player:         NewPlayer(),
-		Stops:          make([]BusStop, 0, 8),
-		Girls:          make([]Girl, 0, 48),
-		Police:         NewPoliceSystem(),
-		Buses:          make([]NeonBus, 0, 4),
-		ZTLZones:       ztlZones,
-		Shops:          shops,
-		SlotMachines:   slots,
-		Props:          layout.Props,
-		Lights:         layout.Lights,
-		ParkIslands:    layout.ParkIslands,
-		BusBays:        layout.BusBays,
-		CrosswalkCols:  layout.CrosswalkCols,
-		CrosswalkRows:  layout.CrosswalkRows,
-		CanalY:         layout.CanalY,
-		BoardwalkY:     layout.BoardwalkY,
-		MapID:          mapDef.ID,
+		Player:        NewPlayer(),
+		Stops:         make([]BusStop, 0, 8),
+		Girls:         make([]Girl, 0, 48),
+		Police:        NewPoliceSystem(),
+		Buses:         make([]NeonBus, 0, 4),
+		ZTLZones:      ztlZones,
+		Shops:         shops,
+		SlotMachines:  slots,
+		Props:         layout.Props,
+		Lights:        layout.Lights,
+		ParkIslands:   layout.ParkIslands,
+		BusBays:       layout.BusBays,
+		CrosswalkCols: layout.CrosswalkCols,
+		CrosswalkRows: layout.CrosswalkRows,
+		CanalY:        layout.CanalY,
+		BoardwalkY:    layout.BoardwalkY,
+		MapID:         mapDef.ID, Line: LineByID(mapDef.ID),
 		MapName:        mapDef.NameIT,
 		ChestSpots:     chestSpots,
 		Popups:         make([]FloatingText, 0, 24),
@@ -197,20 +214,40 @@ func NewWorldWithOptions(seed int64, bossRush bool) *World {
 			finalBoss = BossMom
 		}
 		w.BossSchedule = []BossKind{pool[0], pool[1], pool[2], finalBoss}
-		w.BossScheduleTimes = []float32{105.0, 225.0, 355.0, 485.0}
+		w.BossScheduleTimes = w.Line.BossTimes[:]
 	}
 
+	if w.IsCampus() {
+		w.Police.Campus = true
+		w.Stamps = [4]DistrictCat{{X: 155, Y: 176}, {X: 1125, Y: 176}, {X: 176, Y: 592}, {X: 1104, Y: 592}}
+	}
 	// Seed initial horde across all 4 archetypes (5 girls, 0 VIPs initially)
 	for i := 0; i < 5; i++ {
-		arch := Archetype(i % int(ArchCount))
+		arch := mapDef.UnlockedArchs[i%len(mapDef.UnlockedArchs)]
 		w.spawnGirl(arch, false)
 	}
 
+	// Give a first-time player targets on screen before the edge spawns arrive.
+	if !bossRush {
+		for i, spot := range [][2]float32{{711, 336}, {502, 408}, {558, 312}, {799, 390}} {
+			g := &w.Girls[i]
+			if w.IsCampus() {
+				spot = [4][2]float32{{727, 314}, {568, 325}, {584, 398}, {720, 397}}[i]
+			}
+			g.X, g.Y = spot[0], spot[1]
+			w.constrainGirlPos(g)
+		}
+	}
 	// Seed 2 initial world healing pickups on clear avenue/plaza spots
 	w.spawnInitialHealPickups()
 
 	// Seed Armored Neon Chests from MapDef.ChestSpots
 	w.initChestsFromMap()
+	for _, p := range w.Props {
+		if p.Kind == PropCatsClutter {
+			w.Cats = append(w.Cats, DistrictCat{X: p.X + 12, Y: p.Y + 12})
+		}
+	}
 
 	w.snapCamera()
 	return w
@@ -280,7 +317,7 @@ func NewTutorialWorld(save *meta.SaveData) *World {
 
 func (w *World) spawnTutorialPracticeGirls() {
 	spots := [ArchCount][2]float32{
-		ArchEmo:     {685, 312},
+		ArchEmo:     {622, 312},
 		ArchStudent: {735, 392},
 		ArchKawaii:  {655, 418},
 		ArchGyaru:   {725, 294},
@@ -291,6 +328,11 @@ func (w *World) spawnTutorialPracticeGirls() {
 		w.constrainGirlPos(&g)
 		w.Girls = append(w.Girls, g)
 	}
+}
+
+// PracticeComplete leaves the rest of the sandbox available until the player opts in.
+func (w *World) PracticeComplete() bool {
+	return w.TutorialMode && w.TutMoved && w.TutBoardedBus && w.TutUsedSlotOrShop
 }
 
 // EarlyDifficultyScale returns an early-run intensity ramp starting at 0.55 at t=0
@@ -334,7 +376,7 @@ func (w *World) allocID() int {
 
 func (w *World) snapCamera() {
 	w.CameraX = clamp32(w.Player.X-ScreenWidth*0.5, 0, ArenaWidth-ScreenWidth)
-	w.CameraY = clamp32(w.Player.Y-ScreenHeight*0.5, 0, ArenaHeight-ScreenHeight)
+	w.CameraY = clamp32(w.Player.Y-ScreenHeight*0.5, CameraTop, CameraBottom)
 }
 
 // ActiveStopCount returns how many Bus Stops are currently active in the arena.
@@ -350,18 +392,16 @@ func (w *World) ActiveStopCount() int {
 
 // StopSafeTopY returns the top screen-space safe margin below the active HUD banners.
 func (w *World) StopSafeTopY() float32 {
-	if w.TutorialMode || w.Boss.Active {
+	if w.Boss.Active {
+		return 76
+	}
+	if w.TutorialMode {
 		return 68
 	}
 	if w.BossRushMode || w.OverdriveActive || w.Police.Heli.Active || len(w.BossSchedule) > 0 || w.DistrictEvent.Active != DistrictEventNone {
 		return 52
 	}
 	return 30
-}
-
-// ClampCompassScreenPos clamps a screen-space compass/HUD indicator inside safe viewport bounds.
-func ClampCompassScreenPos(sx, sy, safeTopY float32) (float32, float32) {
-	return clamp32(sx, 36, ScreenWidth-36), clamp32(sy, safeTopY+14, ScreenHeight-64)
 }
 
 // EnterOverdrive activates the endless post-victory Overdrive loop with cyclic boss waves.
@@ -401,12 +441,37 @@ func (w *World) ForceSpawnBoss(kind BossKind) {
 		}
 		w.Girls = kept
 	}
-	w.addPopup(w.Player.X, w.Player.Y-36, "BOSS: "+w.Boss.Name+"!", 4)
-	w.ShowQuip(w.Boss.Name, BossIntroQuip(kind), 2, 3.8)
+	quip := BossIntroQuip(kind)
+	if w.IsCampus() && kind == BossRector {
+		quip = "Esame finale! Mira al centro per evitare le stelle."
+	}
+	if w.IsCampus() && kind == BossProfessor {
+		w.Boss.Name = "L'Esaminatrice"
+		quip = "Esame a sorpresa! Oggi si passa con il 75%."
+	}
+	w.ShowQuip(w.Boss.Name, quip, 2, 3.8)
 	w.emitEvent(EventBossSpawn, int(kind), false)
 }
 
 func (w *World) addPopup(x, y float32, text string, kind int) {
+	if w.IsCampus() {
+		switch text {
+		case "INGORGO ZTL 4x! AREE BUS DORATE!":
+			text = "CAMBIO D'ORA! AREE BUS x4"
+		case "SCAPPATA!":
+			text = "FERMATA PERSA!"
+		case "ZTL! +1* WANTED!":
+			text = "ZONA RISERVATA! +1*"
+		case "BONUS ZTL 3x!":
+			text = "ZONA RISERVATA 3x!"
+		case "ZTL RADDOPPIATE!":
+			text = "NUOVE AREE RISERVATE!"
+		case "INGORGO ZTL 4x! +1* WANTED!":
+			text = "CAMBIO ORA 4x! +1*"
+		case "BONUS INGORGO ZTL 4x!":
+			text = "CAMBIO ORA 4x!"
+		}
+	}
 	if len(w.Popups) >= 32 {
 		w.Popups = w.Popups[1:]
 	}
@@ -470,6 +535,10 @@ func (w *World) Update(in InputState, dt float32) {
 		return
 	}
 
+	if w.Trial != nil {
+		w.updateTrial(in, dt)
+		return
+	}
 	// Screen shake decay
 	if w.ScreenShake > 0 {
 		w.ScreenShake -= dt * 26.0
@@ -488,6 +557,8 @@ func (w *World) Update(in InputState, dt float32) {
 	}
 
 	w.RunTime += dt
+	w.ExpressTime = max(0, w.ExpressTime-dt)
+	w.Encore = max(0, w.Encore-dt)
 	if w.QuipTimer > 0 {
 		w.QuipTimer -= dt
 		if w.QuipTimer < 0 {
@@ -530,7 +601,7 @@ func (w *World) Update(in InputState, dt float32) {
 
 	// Update Alfredo
 	bassline, dashed := w.Player.Update(in, dt, inExpress, inEmoFog, w.StreakCount)
-	if bassline {
+	if bassline && (!w.TutorialMode || w.PracticeComplete()) {
 		w.triggerBasslinePulse()
 	}
 	if dashed {
@@ -589,6 +660,10 @@ func (w *World) Update(in InputState, dt float32) {
 
 	// Update Stops, Minigames & Boarding Combos
 	w.updateStops(dt, in.ActionDir, in.ActionHeld)
+	if w.Trial != nil {
+		w.Trial.WaitRelease = in.MouseHeld || in.ActionHeld
+		return
+	}
 
 	// Update Neon Buses
 	w.updateBuses(dt)
@@ -608,10 +683,20 @@ func (w *World) Update(in InputState, dt float32) {
 	// Update Girls & horde spawning
 	w.updateGirlSpawner(dt)
 	diffScale := float32(w.EarlyDifficultyScale())
+	if w.cityRecovery() && w.DifficultyTier <= 3 {
+		diffScale *= .82
+	}
 	if w.TutorialMode {
 		diffScale = 0.25
 	}
+	// Hold the opening cast still until the player has had time to aim.
+	opening := !w.BossRushMode && w.RunTime < 3 && !w.FirstBoardingDone
+	learning := w.TutorialMode && !w.PracticeComplete()
 	for i := range w.Girls {
+		if (learning || opening) && w.Girls[i].HookedByStop == -1 && w.Girls[i].EnragedTimer <= 0 {
+			w.Girls[i].AnimTimer += dt
+			continue
+		}
 		expressSlow := w.isPointInExpressLane(w.Girls[i].X, w.Girls[i].Y)
 		if w.Boss.Active && w.Girls[i].ShootTimer > 0 {
 			w.Girls[i].ShootTimer += dt * enemyTimeScale * 0.55
@@ -662,6 +747,8 @@ func (w *World) Update(in InputState, dt float32) {
 
 	// Update World Healing Pickups ("Cure in giro")
 	w.updateHealPickups(dt)
+	w.visitCats()
+	w.visitStamps()
 
 	// Update Armored Neon Chests (proximity / [E] unlock with Boss Keys)
 	w.updateChests(dt, in.InteractJustPressed)
@@ -678,7 +765,7 @@ func (w *World) Update(in InputState, dt float32) {
 
 	// Smooth camera follow
 	targetCamX := clamp32(w.Player.X-ScreenWidth*0.5, 0, ArenaWidth-ScreenWidth)
-	targetCamY := clamp32(w.Player.Y-ScreenHeight*0.5, 0, ArenaHeight-ScreenHeight)
+	targetCamY := clamp32(w.Player.Y-ScreenHeight*0.5, CameraTop, CameraBottom)
 	lerp := clamp32(dt*9.0, 0, 1)
 	w.CameraX += (targetCamX - w.CameraX) * lerp
 	w.CameraY += (targetCamY - w.CameraY) * lerp
@@ -762,7 +849,7 @@ func (w *World) isPointInExpressLane(x, y float32) bool {
 func (w *World) isPlayerInEmoFog() bool {
 	for i := range w.Stops {
 		st := &w.Stops[i]
-		if st.Active && st.Arch == ArchEmo {
+		if st.Active && st.Arch == ArchEmo && !w.IsCampus() {
 			if distSq(w.Player.X, w.Player.Y, st.X, st.Y) <= st.CaptureRadius*st.CaptureRadius {
 				return true
 			}
@@ -1086,6 +1173,9 @@ func (w *World) EvaluateAim(aimX, aimY float32) AimFeedback {
 	}
 
 	capSq := previewR * previewR
+	var plan AimFeedback
+	limit := w.Player.EffectiveMaxMultiHook()
+	var distances [12]float32
 	candidates := 0
 	synergyCount := 0
 	vipCount := 0
@@ -1100,6 +1190,18 @@ func (w *World) EvaluateAim(aimX, aimY float32) AimFeedback {
 		}
 		if d2 <= capSq {
 			candidates++
+			// Stable insertion preserves spawn order for equal distances.
+			j := plan.Seats
+			for j > 0 && d2 < distances[j-1] {
+				if j < limit {
+					distances[j], plan.Targets[j] = distances[j-1], plan.Targets[j-1]
+				}
+				j--
+			}
+			if j < limit {
+				distances[j], plan.Targets[j] = d2, i
+				plan.Seats = min(plan.Seats+1, limit)
+			}
 			if g.Arch == w.Player.SelectedStopArch {
 				synergyCount++
 			}
@@ -1112,21 +1214,31 @@ func (w *World) EvaluateAim(aimX, aimY float32) AimFeedback {
 		bossR := previewR + 24.0
 		if distSq(tx, ty, w.Boss.X, w.Boss.Y) <= bossR*bossR {
 			candidates++
+			plan.IncludesBoss = true
+		} else if w.Boss.Kind == BossLover {
+			for _, cl := range w.Boss.Clones {
+				if cl.Active && distSq(tx, ty, cl.X, cl.Y) <= (previewR+18)*(previewR+18) {
+					plan.Decoy = true
+					plan.Seats = 0
+					break
+				}
+			}
+		}
+	}
+	for _, i := range plan.Targets[:plan.Seats] {
+		if w.Girls[i].Arch == w.Player.SelectedStopArch {
+			plan.Matches++
+		}
+		if w.Girls[i].IsVIP {
+			plan.RidersVIP++
 		}
 	}
 
-	return AimFeedback{
-		ClampedX:           tx,
-		ClampedY:           ty,
-		InRange:            inRange,
-		IsPerfectDrop:      perfectDrop,
-		SynergyCount:       synergyCount,
-		HookCandidateCount: candidates,
-		VIPCount:           vipCount,
-		InZTL:              inZTL,
-		InBusBay:           inBusBay,
-		PreviewRadius:      previewR,
-	}
+	plan.ClampedX, plan.ClampedY = tx, ty
+	plan.InRange, plan.IsPerfectDrop = inRange, perfectDrop && !plan.Decoy
+	plan.HookCandidateCount, plan.SynergyCount, plan.VIPCount = candidates, synergyCount, vipCount
+	plan.InZTL, plan.InBusBay, plan.PreviewRadius = inZTL, inBusBay, previewR
+	return plan
 }
 
 func (w *World) tryThrowBusStop(aimX, aimY float32) {
@@ -1136,6 +1248,10 @@ func (w *World) tryThrowBusStop(aimX, aimY float32) {
 
 	fb := w.EvaluateAim(aimX, aimY)
 	tx, ty := fb.ClampedX, fb.ClampedY
+	if w.TutorialMode && !w.TutBoardedBus && fb.HookCandidateCount == 0 {
+		w.addPopup(tx, ty-22, "Mira a una passeggera", 2)
+		return
+	}
 	inZTL := fb.InZTL
 	inBusBay := fb.InBusBay
 	perfectDrop := fb.IsPerfectDrop
@@ -1147,49 +1263,45 @@ func (w *World) tryThrowBusStop(aimX, aimY float32) {
 	}
 
 	// Check L'Amante holographic clone decoy trap!
-	if w.Boss.Active && w.Boss.Kind == BossLover && w.Boss.HookedByStop == -1 {
-		bossR := fb.PreviewRadius + 24.0
-		realHit := distSq(tx, ty, w.Boss.X, w.Boss.Y) <= bossR*bossR
-		if !realHit {
-			decoyR := fb.PreviewRadius + 18.0
-			for c := range w.Boss.Clones {
-				cl := &w.Boss.Clones[c]
-				if cl.Active && distSq(tx, ty, cl.X, cl.Y) <= decoyR*decoyR {
-					cl.Active = false
-					w.Player.ConsumeStopCharge(w.Player.EffectiveStopCooldown() * 0.65)
-					w.Player.ThrowAnimTimer = 0.22
-					w.ScreenShake = 5.0
-					w.addWaveRing(cl.X, cl.Y, 96.0, 2)
-					for k := 0; k < 8; k++ {
-						ang := float32(k) * (6.283 / 8.0)
-						w.Bullets.Spawn(Bullet{
-							X:      cl.X,
-							Y:      cl.Y,
-							VX:     float32(math.Cos(float64(ang))) * 155,
-							VY:     float32(math.Sin(float64(ang))) * 155,
-							Radius: 4.5,
-							MaxAge: 3.4,
-							Kind:   BulletLipstick,
-						})
-					}
-					w.addPopup(cl.X, cl.Y-28, "ESCA OLOGRAMMA! +CD!", 2)
-					w.emitEvent(EventMinigameMiss, 0, false)
-					return
+	if fb.Decoy {
+		decoyR := fb.PreviewRadius + 18.0
+		for c := range w.Boss.Clones {
+			cl := &w.Boss.Clones[c]
+			if cl.Active && distSq(tx, ty, cl.X, cl.Y) <= decoyR*decoyR {
+				cl.Active = false
+				w.Player.ConsumeStopCharge(w.Player.EffectiveStopCooldown() * 0.65)
+				w.Player.ThrowAnimTimer = 0.22
+				w.ScreenShake = 5.0
+				w.addWaveRing(cl.X, cl.Y, 96.0, 2)
+				for k := 0; k < 8; k++ {
+					ang := float32(k) * (6.283 / 8.0)
+					w.Bullets.Spawn(Bullet{
+						X:      cl.X,
+						Y:      cl.Y,
+						VX:     float32(math.Cos(float64(ang))) * 155,
+						VY:     float32(math.Sin(float64(ang))) * 155,
+						Radius: 4.5,
+						MaxAge: 3.4,
+						Kind:   BulletLipstick,
+					})
 				}
+				w.addPopup(cl.X, cl.Y-28, "ESCA OLOGRAMMA! +CD!", 2)
+				w.emitEvent(EventMinigameMiss, 0, false)
+				return
 			}
 		}
 	}
 
 	stop := NewBusStop(w.allocID(), tx, ty, w.Player.SelectedStopArch, w.Player.EffectiveRangeMult(), inZTL, inBusBay, perfectDrop, w.rng)
+	if w.TutorialMode && !w.TutBoardedBus {
+		stop.MaxLifeTimer *= 2
+		stop.LifeTimer = stop.MaxLifeTimer
+	}
 	if w.DistrictEvent.Active == DistrictEventZTLJam && inBusBay {
 		stop.GoldenZTL = true
 		stop.InZTL = true
 		inZTL = true
 	}
-	ax, ay := ComputeStopUIAnchor(tx-w.CameraX, ty-w.CameraY, w.StopSafeTopY())
-	stop.UIAnchorX = ax
-	stop.UIAnchorY = ay
-	stop.UIAnchored = true
 	shieldBonus := w.Player.ShieldBonus()
 	stop.ShieldHP += shieldBonus
 	stop.MaxShieldHP += shieldBonus
@@ -1264,7 +1376,11 @@ func (w *World) tryThrowBusStop(aimX, aimY float32) {
 	} else if inBusBay {
 		w.Bullets.ClearRadius(tx, ty, 105.0)
 		w.addWaveRing(tx, ty, 105.0, 0)
-		w.addPopup(tx, ty-44, "AREA BUS (+40% / SCUDO+2)!", 1)
+		if w.IsCampus() {
+			w.addPopup(tx, ty-44, "AREA BUS / AIUTO E SCUDO +2", 1)
+		} else {
+			w.addPopup(tx, ty-44, "AREA BUS (+40% / SCUDO+2)!", 1)
+		}
 	}
 
 	// La Rettrice Martial Law: non-perfect throws raise Wanted Stars!
@@ -1276,41 +1392,21 @@ func (w *World) tryThrowBusStop(aimX, aimY float32) {
 	}
 
 	// Hook Boss if inside capture radius
-	if w.Boss.Active && w.Boss.HookedByStop == -1 {
-		bossR := stop.CaptureRadius + 24.0
-		if distSq(tx, ty, w.Boss.X, w.Boss.Y) <= bossR*bossR {
-			stop.HookedBoss = true
-			w.Boss.HookedByStop = stop.ID
-			w.addPopup(w.Boss.X, w.Boss.Y-32, "BOSS AGGANCIATO!", 4)
-			if w.Boss.Kind == BossLover {
-				// Hooking the real Lover temporarily disrupts her decoys
-				w.Boss.Clones[0].Active = false
-				w.Boss.Clones[1].Active = false
-			}
+	if fb.IncludesBoss {
+		stop.HookedBoss = true
+		w.Boss.HookedByStop = stop.ID
+		w.addPopup(w.Boss.X, w.Boss.Y-32, "BOSS AGGANCIATO!", 4)
+		if w.Boss.Kind == BossLover {
+			// Hooking the real Lover temporarily disrupts her decoys
+			w.Boss.Clones[0].Active = false
+			w.Boss.Clones[1].Active = false
 		}
 	}
 
 	// Hook up to EffectiveMaxMultiHook closest girls inside CaptureRadius
 	capSq := stop.CaptureRadius * stop.CaptureRadius
 	hookedVIP := false
-	maxHook := w.Player.EffectiveMaxMultiHook()
-	for len(stop.HookedGirlIDs) < maxHook {
-		bestIdx := -1
-		bestDSq := capSq + 1
-		for i := range w.Girls {
-			g := &w.Girls[i]
-			if g.HookedByStop != -1 {
-				continue
-			}
-			d2 := distSq(tx, ty, g.X, g.Y)
-			if d2 <= capSq && d2 < bestDSq {
-				bestDSq = d2
-				bestIdx = i
-			}
-		}
-		if bestIdx == -1 {
-			break
-		}
+	for _, bestIdx := range fb.Targets[:fb.Seats] {
 		g := &w.Girls[bestIdx]
 		g.HookedByStop = stop.ID
 		stop.HookedGirlIDs = append(stop.HookedGirlIDs, g.ID)
@@ -1318,7 +1414,11 @@ func (w *World) tryThrowBusStop(aimX, aimY float32) {
 			hookedVIP = true
 		}
 		if g.Arch == stop.Arch {
-			stop.ActivateSynergy()
+			if w.IsCampus() {
+				stop.SynergyActive = true
+			} else {
+				stop.ActivateSynergy()
+			}
 		}
 	}
 
@@ -1333,7 +1433,10 @@ func (w *World) tryThrowBusStop(aimX, aimY float32) {
 		}
 	}
 
-	if stop.SynergyActive {
+	if w.IsCampus() && stop.SynergyActive {
+		w.emitEvent(EventSynergy, int(stop.Arch), false)
+		w.addPopup(tx, ty-16, "INTESA! "+CampusNames[stop.Arch], 1)
+	} else if stop.SynergyActive {
 		synPopup := "SYNERGY!"
 		switch stop.Arch {
 		case ArchEmo:
@@ -1373,12 +1476,16 @@ func (w *World) tryThrowBusStop(aimX, aimY float32) {
 
 	for b := range w.Buses {
 		bus := &w.Buses[b]
-		if bus.Active && bus.X < tx && tx-bus.X <= 420.0 && float32(math.Abs(float64(bus.Y-ty))) <= 52.0 {
+		if bus.Active && (bus.PortalOut == 0 || tx <= bus.PortalOut && tx >= bus.PortalIn) && bus.X < tx && tx-bus.X <= 420.0 && float32(math.Abs(float64(bus.Y-ty))) <= 52.0 {
 			if stop.Minigame.Progress < 0.50 {
 				stop.Minigame.Progress = 0.50
 			}
 			stop.AlVoloBoosted = true
-			w.addPopup(tx, ty-42, "AL VOLO! +50%!", 1)
+			if w.IsCampus() {
+				w.addPopup(tx, ty-42, "AL VOLO! PROVA FACILITATA", 1)
+			} else {
+				w.addPopup(tx, ty-42, "AL VOLO! +50%!", 1)
+			}
 			break
 		}
 	}
@@ -1392,6 +1499,10 @@ func (w *World) tryThrowBusStop(aimX, aimY float32) {
 		}
 	}
 
+	if w.IsCampus() && !stop.HookedBoss && len(stop.HookedGirlIDs) == 0 {
+		w.Player.ReduceStopCooldown(2)
+		return
+	}
 	w.Stops = append(w.Stops, stop)
 	if w.TutorialMode {
 		w.TutThrewStop = true
@@ -1399,11 +1510,18 @@ func (w *World) tryThrowBusStop(aimX, aimY float32) {
 }
 
 func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
-	primaryStopIdx := -1
-	bestDistSq := float32(1e12)
-	for i := range w.Stops {
+	// Compact before selecting a stop so removing a stale one cannot lose a click.
+	for i := 0; i < len(w.Stops); {
 		st := &w.Stops[i]
-		if !st.Active || st.BusRushTriggered {
+		if !st.Active {
+			last := len(w.Stops) - 1
+			w.Stops[i] = w.Stops[last]
+			w.Stops[last] = BusStop{}
+			w.Stops = w.Stops[:last]
+			continue
+		}
+		i++
+		if st.BusRushTriggered {
 			continue
 		}
 		d2 := distSq(w.Player.X, w.Player.Y, st.X, st.Y)
@@ -1417,20 +1535,13 @@ func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
 			}
 		}
 		st.PlayerInside = rawInside || st.CoyoteTimer > 0
-		if st.PlayerInside && d2 < bestDistSq {
-			bestDistSq = d2
-			primaryStopIdx = i
-		}
 	}
-
-	for i := 0; i < len(w.Stops); {
+	primary := w.FocusedStop()
+	if primary != nil && !primary.PlayerInside {
+		primary = nil
+	}
+	for i := range w.Stops {
 		st := &w.Stops[i]
-		if !st.Active {
-			w.Stops[i] = w.Stops[len(w.Stops)-1]
-			w.Stops = w.Stops[:len(w.Stops)-1]
-			continue
-		}
-
 		st.DeployAge = min(st.DeployAge+dt, 1)
 		if st.ShieldFlashTimer > 0 {
 			st.ShieldFlashTimer -= dt
@@ -1440,7 +1551,7 @@ func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
 		}
 
 		// Archetype passive stop perks
-		if st.Arch == ArchStudent {
+		if !w.IsCampus() && st.Arch == ArchStudent {
 			st.BellTimer -= dt
 			if st.BellTimer <= 0 {
 				st.BellTimer = 3.5
@@ -1464,7 +1575,7 @@ func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
 					}
 				}
 			}
-		} else if st.Arch == ArchGyaru {
+		} else if !w.IsCampus() && st.Arch == ArchGyaru {
 			st.HotspotZapTimer -= dt
 			if st.HotspotZapTimer <= 0 {
 				st.HotspotZapTimer = 0.9
@@ -1478,7 +1589,6 @@ func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
 		}
 
 		if st.BusRushTriggered {
-			i++
 			continue
 		}
 
@@ -1500,7 +1610,7 @@ func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
 
 		dir := ActionNone
 		held := false
-		if i == primaryStopIdx {
+		if st == primary {
 			dir = actionDir
 			held = actionHeld
 		}
@@ -1508,7 +1618,7 @@ func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
 		if !st.Combo.Active {
 			drain := float32(0.55)
 			if !st.PlayerInside {
-				if primaryStopIdx >= 0 && primaryStopIdx != i {
+				if primary != nil && primary != st {
 					drain = 0.25
 				} else {
 					drain = 1.25
@@ -1517,11 +1627,24 @@ func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
 			st.LifeTimer -= dt * drain
 			if st.LifeTimer <= 0 {
 				w.failStop(st, false)
-				i++
 				continue
 			}
 		}
 
+		if w.IsCampus() {
+			if st == primary {
+				if w.CanDirect(st.Arch, st.SynergyActive, st.HookedBoss) {
+					w.ExpressTime = 0
+					w.Player.InvulnTimer = max(w.Player.InvulnTimer, .72)
+					w.callShuttle(st, 60)
+					w.addPopup(st.X, st.Y-34, "PASS DIRETTO!", 1)
+				} else {
+					w.beginTrial(st)
+				}
+				return
+			}
+			continue
+		}
 		if !st.Minigame.Completed {
 			mgDT := dt * w.Player.MinigameSpeedMult()
 			if w.StreakCount >= 3 {
@@ -1592,17 +1715,22 @@ func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
 			}
 			strict := st.HookedBoss && w.Boss.Active && w.Boss.Kind == BossProfessor
 			st.Combo.Start(st.Arch == ArchEmo && st.SynergyActive, strict, w.rng)
-			if comboBonus := w.Player.ComboDurationBonus(); comboBonus > 0 {
-				st.Combo.Timer += comboBonus
-				st.Combo.MaxTimer += comboBonus
+			bonus := w.Player.ComboDurationBonus()
+			switch {
+			case w.TutorialMode && !w.TutBoardedBus:
+				bonus += 5
+			case !w.TutorialMode && !w.BossRushMode && !w.Boss.Active && !w.FirstBoardingDone && w.RunTime < 60 && len(st.HookedGirlIDs) > 0:
+				// The first real boarding bridges the practice and regular timers.
+				bonus += 1.5
 			}
+			st.Combo.MaxTimer += bonus
+			st.Combo.Timer = st.Combo.MaxTimer
 		} else if st.Combo.Active && !st.Combo.Completed && !st.Combo.Failed {
 			prevStep := st.Combo.ComboIndex
-			prevErr := st.Combo.LastErrorFlash
 			st.Combo.Update(dt, st.PlayerInside, dir)
 			if st.Combo.ComboIndex > prevStep {
 				w.emitEvent(EventComboStep, prevStep, false)
-			} else if st.Combo.LastErrorFlash > prevErr {
+			} else if st.Combo.WrongInput && !st.Combo.Failed {
 				w.emitEvent(EventMinigameMiss, 0, false)
 			}
 
@@ -1615,8 +1743,6 @@ func (w *World) updateStops(dt float32, actionDir int, actionHeld bool) {
 				w.failStop(st, st.Combo.StrictMode)
 			}
 		}
-
-		i++
 	}
 }
 
@@ -1624,7 +1750,12 @@ func (w *World) failStop(st *BusStop, professorStun bool) {
 	for _, gid := range st.HookedGirlIDs {
 		for i := range w.Girls {
 			if w.Girls[i].ID == gid {
-				w.Girls[i].Enrage(w.Player.X, w.Player.Y, &w.Bullets)
+				if w.TutorialMode && !w.TutBoardedBus {
+					w.Girls[i].HookedByStop = -1
+					w.Player.StopCooldownTimer = 0
+				} else {
+					w.Girls[i].Enrage(w.Player.X, w.Player.Y, &w.Bullets)
+				}
 				break
 			}
 		}
@@ -1661,7 +1792,18 @@ func (w *World) updateBuses(dt float32) {
 		bus.X += bus.Speed * dt
 
 		// Neon Bus Purification Wave clears bullets along its streak (Rush Hour / Biglietto d'Oro convert to Cash!)
-		cleared := w.Bullets.ClearLine(prevX, bus.Y, bus.X+42, bus.Y, 46.0)
+		start, end := prevX, bus.X+42
+		x1, x2 := float32(0), clamp32(bus.X, 0, ArenaWidth)
+		if bus.PortalOut > 0 {
+			start = max(start, bus.PortalIn)
+			end = min(end, bus.PortalOut)
+			x1 = max(0, bus.PortalIn)
+			x2 = min(x2, bus.PortalOut)
+		}
+		cleared := 0
+		if end > start {
+			cleared = w.Bullets.ClearLine(start, bus.Y, end, bus.Y, 46.0)
+		}
 		if cleared > 0 {
 			cashPerBullet := w.Player.UpgradeRanks[UpgradeRizzMagnet] * 2
 			if w.StreakCount >= 5 {
@@ -1673,11 +1815,10 @@ func (w *World) updateBuses(dt float32) {
 		}
 
 		// Spawn/refresh aerodynamic Bus Slipstream ribbon along the streak lane
-		if bus.X > 0 {
-			x2 := clamp32(bus.X, 0, ArenaWidth)
+		if x2 > x1 {
 			matched := false
 			for s := range w.Slipstreams {
-				if float32(math.Abs(float64(w.Slipstreams[s].Y-bus.Y))) < 1.0 {
+				if w.Slipstreams[s].X1 == x1 && float32(math.Abs(float64(w.Slipstreams[s].Y-bus.Y))) < 1.0 {
 					if x2 > w.Slipstreams[s].X2 {
 						w.Slipstreams[s].X2 = x2
 					}
@@ -1689,7 +1830,7 @@ func (w *World) updateBuses(dt float32) {
 			}
 			if !matched {
 				w.Slipstreams = append(w.Slipstreams, BusSlipstream{
-					X1:      0,
+					X1:      x1,
 					X2:      x2,
 					Y:       bus.Y,
 					Life:    BusSlipstreamDuration,
@@ -1701,6 +1842,9 @@ func (w *World) updateBuses(dt float32) {
 		// Knock aside unhooked girls in bus lane
 		for g := range w.Girls {
 			gr := &w.Girls[g]
+			if bus.PortalOut > 0 && (gr.X < bus.PortalIn || gr.X > bus.PortalOut) {
+				continue
+			}
 			if gr.HookedByStop == -1 && float32(math.Abs(float64(gr.Y-bus.Y))) < 40 && gr.X >= prevX-30 && gr.X <= bus.X+48 {
 				if gr.Y < bus.Y {
 					gr.Y -= 56
@@ -1723,7 +1867,7 @@ func (w *World) updateBuses(dt float32) {
 			}
 		}
 
-		if bus.X > ArenaWidth+140 {
+		if bus.X > ArenaWidth+140 || bus.PortalOut > 0 && bus.X > bus.PortalOut+112 {
 			bus.Active = false
 		}
 		i++
@@ -1800,7 +1944,7 @@ func (w *World) completeStopBoarding(st *BusStop) {
 		}
 	}
 
-	if st.Arch == ArchEmo && st.SynergyActive {
+	if !w.IsCampus() && st.Arch == ArchEmo && st.SynergyActive {
 		w.spawnBlackHeartNear(st.X, st.Y)
 		w.addPopup(st.X, st.Y-36, "BLACK HEART! (+1 HP)", 1)
 	}
@@ -1903,6 +2047,17 @@ func (w *World) completeStopBoarding(st *BusStop) {
 		}
 	}
 
+	if w.IsCampus() && st.CampusScore > 0 {
+		totalScore += st.CampusScore * 2
+		totalCash += st.CampusScore / 4
+		if st.CampusScore >= 90 {
+			w.Bullets.ClearRadius(st.X, st.Y, 235)
+			w.addWaveRing(st.X, st.Y, 235, 2)
+		}
+		if st.SynergyActive {
+			w.Player.Heal(1)
+		}
+	}
 	if boardedHere > 0 || bossBroken {
 		w.StreakCount++
 		w.StreakTimer = w.Player.EffectiveStreakWindow()
@@ -1951,7 +2106,7 @@ func (w *World) completeStopBoarding(st *BusStop) {
 		}
 		if distSq(st.X, st.Y, other.X, other.Y) <= ExpressLinkMaxDist*ExpressLinkMaxDist {
 			other.LifeTimer = other.MaxLifeTimer
-			if !other.Minigame.Completed {
+			if !other.Minigame.Completed && !w.IsCampus() {
 				other.Minigame.Progress += 0.35
 				if other.Minigame.Progress >= 1.0 {
 					other.Minigame.Progress = 1.0
@@ -2054,7 +2209,7 @@ func (w *World) handleBulletInteractions() {
 	var kawaiiStop *BusStop
 	for s := range w.Stops {
 		st := &w.Stops[s]
-		if st.Active && st.Arch == ArchKawaii && st.PlayerInside {
+		if !w.IsCampus() && st.Active && st.Arch == ArchKawaii && st.PlayerInside {
 			kawaiiStop = st
 			break
 		}
@@ -2204,7 +2359,7 @@ func (w *World) damagePlayer(dmg int, kind BulletKind) {
 	// Pragmata Grid punishment on hit
 	for s := range w.Stops {
 		st := &w.Stops[s]
-		if st.Active && st.PlayerInside && st.Arch == ArchStudent {
+		if !w.IsCampus() && st.Active && st.PlayerInside && st.Arch == ArchStudent {
 			st.Minigame.ResetPragmataOnHit()
 		}
 	}
@@ -2220,6 +2375,15 @@ func (w *World) damagePlayer(dmg int, kind BulletKind) {
 		w.addPopup(w.Player.X, w.Player.Y-24, "-1 HP", 2)
 	}
 
+	// One recovery window in a normal city run, without an automatic heal.
+	if w.Player.HP == 1 && !w.emergencyUsed && w.cityRecovery() {
+		w.emergencyUsed = true
+		w.Player.ChronosMeter = w.Player.ChronosMax
+		w.BulletFreezeTimer = max(w.BulletFreezeTimer, 2.5)
+		w.Bullets.ClearRadius(w.Player.X, w.Player.Y, 135)
+		w.addWaveRing(w.Player.X, w.Player.Y, 135, 3)
+		w.ShowQuip("ULTIMO CUORE", "Chronos carico! Cerca una cura.", 1, 2.4)
+	}
 	if w.Player.HP <= 0 {
 		if w.TutorialMode {
 			w.Player.HP = 1
@@ -2459,8 +2623,15 @@ func (w *World) updateHealPickups(dt float32) {
 			dx := px - p.X
 			dy := py - p.Y
 			d := math.Hypot(dx, dy)
-			if d <= 56.0 && d > 0.001 {
+			reach := 56.0
+			if w.cityRecovery() {
+				reach = 96
+			}
+			if d <= reach && d > 0.001 {
 				step := 160.0 * dt64
+				if reach > 56 {
+					step = 275 * dt64
+				}
 				if step > d {
 					step = d
 				}
@@ -2545,7 +2716,7 @@ var allUpgradeCards = []UpgradeCard{
 	{Kind: UpgradeVitality, Title: "ESPRESSO OVERDRIVE", Desc: "+1 Vita max, cura subito +2 cuori e corri +12% più veloce", MaxRank: 0},
 	{Kind: UpgradeDashKatana, Title: "SCATTO KATANA", Desc: "Scatto (Dash) più frequente (-20%); attraversare i colpi ricarica prima le fermate", MaxRank: 3},
 	{Kind: UpgradeGlassFortress, Title: "VETRATA BLINDATA", Desc: "Vetro fermata blocca +2 colpi; se si rompe pulisce i colpi vicini", MaxRank: 3},
-	{Kind: UpgradeMinigameTurbo, Title: "DITA VELOCI", Desc: "Minigiochi +22% più rapidi e +2.5s extra per chiudere fermata e combo", MaxRank: 3},
+	{Kind: UpgradeMinigameTurbo, Title: "DITA VELOCI", Desc: "Velocità prove +22%, fermata +2,5 s e combo +1,5 s", MaxRank: 3},
 	{Kind: UpgradeBasslineShock, Title: "SUBWOOFER URBANO", Desc: "L'onda attorno ad Alfredo scatta prima, è più larga e cancella i colpi", MaxRank: 3},
 	{Kind: UpgradePerfectNova, Title: "IMPATTO PERFECT", Desc: "Lancio Perfetto (mirino oro) più facile, pulisce più colpi e dà +15 Chronos", MaxRank: 3},
 	{Kind: UpgradeRizzMagnet, Title: "BIGLIETTO D'ORO", Desc: "+20% XP e soldi, serie +2.5s più lunga e il bus fa +$2 per ogni colpo pulito", MaxRank: 3},
@@ -2618,6 +2789,11 @@ func (w *World) openLevelUpModal() {
 	w.UpgradeChoices[0] = eligible[0]
 	w.UpgradeChoices[1] = eligible[1]
 	w.UpgradeChoices[2] = eligible[2]
+	for i, c := range w.UpgradeChoices {
+		if c.Kind == UpgradeMinigameTurbo {
+			w.UpgradeChoices[i].Desc = w.Line.Turbo
+		}
+	}
 }
 
 func (w *World) applyUpgrade(card UpgradeCard) {
@@ -2686,3 +2862,9 @@ func clampInt(v, lo, hi int) int {
 	}
 	return v
 }
+
+// The camera reveals the balconies and water without extending walkable space.
+const (
+	CameraTop    = -56
+	CameraBottom = ArenaHeight - ScreenHeight + 40
+)

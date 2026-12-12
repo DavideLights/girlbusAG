@@ -126,6 +126,9 @@ func (w *World) OpenShop(shopIdx int) {
 		ShopIndex: shopIdx,
 		Message:   "SCEGLI UN'OFFERTA NEON",
 	}
+	if w.TutorialMode && w.TutBoardedBus && !w.TutUsedSlotOrShop {
+		w.ShopMenu.Message = "Scegli il primo articolo per prendere un espresso."
+	}
 }
 
 // grantRandomUnownedRelic selects and equips a random unowned passive Relic, returning (kind, true).
@@ -191,6 +194,9 @@ func (w *World) HandleShopInput(in InputState) {
 		}
 		w.TutUsedSlotOrShop = true
 		w.ShopMenu.Message = "CAFFE ESPRESSO! +2 HP & +65 CHRONOS!"
+		if w.PracticeComplete() {
+			w.ShopMenu.Message = "Fatto! Chiudi il negozio per terminare la prova."
+		}
 		w.addPopup(w.Player.X, w.Player.Y-28, "ESPRESSO +2 HP & +65 CHRONOS!", 3)
 		w.emitEvent(EventShopBuy, ShopActionHeal, false)
 
@@ -355,7 +361,10 @@ func (w *World) UpdateSlotMachine(dt float32, in InputState) {
 	}
 }
 
-func rollSlotOutcome(rng interface{ Intn(int) int; Float32() float32 }, lucky bool) [3]int {
+func rollSlotOutcome(rng interface {
+	Intn(int) int
+	Float32() float32
+}, lucky bool) [3]int {
 	// Weighted probabilities so spins feel punchy, fair, and exciting.
 	roll := rng.Float32()
 	jackpotChance := float32(0.06)

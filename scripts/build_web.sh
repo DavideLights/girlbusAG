@@ -30,40 +30,6 @@ if command -v brotli >/dev/null 2>&1; then
   brotli -f -q 11 dist/web/girlbus.wasm -o dist/web/girlbus.wasm.br
 fi
 
-cat > dist/web/index.html <<'EOF'
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>GIRLBUS: NEON STOP (girlbusAG v2.0)</title>
-  <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      background: #0d0814;
-      overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    canvas {
-      image-rendering: pixelated;
-      image-rendering: crisp-edges;
-    }
-  </style>
-  <script src="wasm_exec.js"></script>
-  <script>
-    const go = new Go();
-    WebAssembly.instantiateStreaming(fetch("girlbus.wasm"), go.importObject).then((result) => {
-      go.run(result.instance);
-    });
-  </script>
-</head>
-<body></body>
-</html>
-EOF
+cp scripts/index.html dist/web/index.html
 
 echo "[girlbusAG] Done: dist/web/"

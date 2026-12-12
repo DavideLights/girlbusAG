@@ -107,12 +107,66 @@ func drawDashStreak(dst *ebiten.Image, x, y, dx, dy, fade float32, tint color.RG
 }
 
 func drawStopPanel(dst *ebiten.Image, x, y, width, height float32, accent color.RGBA) {
-	vector.DrawFilledRect(dst, x+2, y+3, width, height, Premul(15, 10, 22, 132), false)
-	vector.DrawFilledRect(dst, x, y, width, height, Premul(35, 26, 44, 225), false)
-	vector.DrawFilledRect(dst, x+1, y+1, width-2, 19, Premul(52, 37, 55, 215), false)
-	vector.StrokeRect(dst, x+0.5, y+0.5, width-1, height-1, 1, PremulColor(accent, 155), false)
-	vector.DrawFilledRect(dst, x, y, 20, 1, accent, false)
-	vector.DrawFilledRect(dst, x+1, y+20, width-2, 1, PremulColor(accent, 64), false)
+	DrawPixelFrame(dst, game.Rect{X: x, Y: y, W: width, H: height}, runPlum, accent)
+	vector.DrawFilledRect(dst, x+5, y+2, width-10, 17, PremulColor(accent, 44), false)
+	vector.DrawFilledRect(dst, x+5, y+19, width-10, 1, PremulColor(accent, 140), false)
+}
+
+// Draw the next direction at twice the stroke width of the compass icons.
+// Completed steps become checks so the eye can resume at the first arrow.
+func drawBoardingSequence(d *ebiten.Image, box game.Rect, combo *game.ComboState, hover int) {
+	edge := actionTeal
+	if combo.LastErrorFlash > 0 || combo.StrictMode {
+		edge = actionCoral
+	}
+	DrawPixelFrame(d, box, runPlum, edge)
+	for step, dir := range combo.Sequence {
+		x, y := box.X+23+float32(step)*34, box.Y+18
+		current := step == combo.ComboIndex
+		if step < combo.ComboIndex {
+			if step == combo.ComboIndex-1 && combo.StepFlash > 0 {
+				DrawPixelFrame(d, game.Rect{X: x - 12, Y: y - 11, W: 24, H: 22}, color.RGBA{18, 65, 68, 255}, runTeal)
+			}
+			vector.StrokeLine(d, x-6, y, x-2, y+4, 3, runTeal, false)
+			vector.StrokeLine(d, x-2, y+4, x+6, y-5, 3, runTeal, false)
+			continue
+		}
+		face, outline, ink := runFace, runLine, runCream
+		if current {
+			face, outline, ink = runGold, runCream, runInk
+			if hover == dir {
+				face = runTeal
+			}
+			if combo.LastErrorFlash > 0 {
+				face = runCoral
+			}
+		}
+		DrawPixelFrame(d, game.Rect{X: x - 14, Y: y - 13, W: 28, H: 26}, face, outline)
+		dx, dy := float32(0), float32(0)
+		switch dir {
+		case game.ActionLeft:
+			dx = -1
+		case game.ActionRight:
+			dx = 1
+		case game.ActionUp:
+			dy = -1
+		case game.ActionDown:
+			dy = 1
+		}
+		vector.StrokeLine(d, x-7*dx, y-7*dy, x+6*dx, y+6*dy, 4, ink, false)
+		for _, sign := range []float32{-1, 1} {
+			vector.StrokeLine(d, x+7*dx, y+7*dy, x+sign*7*dy, y+sign*7*dx, 4, ink, false)
+		}
+	}
+	frac := float32(0)
+	if combo.MaxTimer > 0 {
+		frac = clampF(combo.Timer/combo.MaxTimer, 0, 1)
+	}
+	timerColor := actionTeal
+	if frac < 0.35 {
+		timerColor = actionCoral
+	}
+	drawRunMeter(d, box.X+8, box.Y+35, box.W-16, 6, frac, timerColor)
 }
 
 const uniCellSize = 11
@@ -140,19 +194,28 @@ func (r *Renderer) drawUniRoute(dst *ebiten.Image, x, y float32, state *game.Min
 	for gy, row := range state.GridNodes {
 		for gx, node := range row {
 			cx := x + 8 + float32(gx)*(uniCellSize+1)
-			cy := y + 24 + float32(gy)*(uniCellSize+1)
+			cy := y + 6 + float32(gy)*(uniCellSize+1)
 			drawUniRouteNode(dst, cx, cy, node)
 			if gx == state.GridX && gy == state.GridY {
-				vector.StrokeRect(dst, cx-0.5, cy-0.5, uniCellSize+1, uniCellSize+1, 1, actionCream, false)
+				vector.StrokeRect(dst, cx+0.5, cy+0.5, uniCellSize-1, uniCellSize-1, 1, actionCream, false)
+				// A light diamond distinguishes the current cell from the trail.
+				for row := -3; row <= 3; row++ {
+					half := 3 - float32(math.Abs(float64(row)))
+					vector.DrawFilledRect(dst, cx+5-half, cy+5+float32(row), 1+2*half, 1, actionCream, false)
+				}
 			}
 		}
 	}
 
-	vector.DrawFilledRect(dst, x+58, y+39, 75, 1, Premul(226, 210, 238, 55), false)
+	vector.DrawFilledRect(dst, x+58, y+21, 75, 1, Premul(226, 210, 238, 55), false)
 	for i, kind := range [...]int{game.NodeBoard, game.NodeBlue, game.NodeYellow} {
-		lineY := y + 25 + float32(i)*16
+		lineY := y + 7 + float32(i)*16
 		drawUniRouteNode(dst, x+58, lineY, kind)
 		marker := uniRouteMarkers[kind]
+		if i == 0 && state.CueTime > 0 {
+			r.drawTextColored(dst, state.Cue, int(x+72), int(lineY)-2, runCoral)
+			continue
+		}
 		r.drawTextColored(dst, marker.label, int(x+72), int(lineY)-2, marker.fill)
 	}
 }

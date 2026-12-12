@@ -30,7 +30,9 @@ type MinigameState struct {
 	BeatDir       float32
 	BeatWindow    float32
 	BeatCooldown  float32
-	LastHitResult int // 0=none, 1=hit, -1=miss
+	LastHitResult int
+	Cue           string
+	CueTime       float32 // 0=none, 1=hit, -1=miss
 
 	// Student: Pragmata Grid 4x4
 	GridX, GridY     int
@@ -131,6 +133,10 @@ func (m *MinigameState) ResetPragmataOnHit() {
 	if m.Arch != ArchStudent || m.Completed {
 		return
 	}
+	if m.GridX+m.GridY > 0 {
+		m.Cue = "RIPARTI"
+		m.CueTime = .72
+	}
 	m.GridX = 0
 	m.GridY = 0
 	m.Progress = 0
@@ -141,6 +147,8 @@ func (m *MinigameState) AddGrazeCharge() {
 	if m.Arch != ArchKawaii || m.Completed {
 		return
 	}
+	m.Cue = "SFIORATA +25%"
+	m.CueTime = .55
 	m.Progress += 0.25
 	if m.Progress >= 1.0 {
 		m.Progress = 1.0
@@ -154,6 +162,7 @@ func (m *MinigameState) Update(dt float32, playerInside bool, actionDir int, act
 	if m.Completed {
 		return
 	}
+	m.CueTime = max(0, m.CueTime-dt)
 	if m.BufferTimer > 0 {
 		m.BufferTimer -= dt
 		if m.BufferTimer <= 0 {
@@ -204,9 +213,16 @@ func (m *MinigameState) Update(dt float32, playerInside bool, actionDir int, act
 			if float32(math.Abs(float64(m.BeatCursor-0.5))) <= m.BeatWindow {
 				m.Progress += 0.36
 				m.LastHitResult = 1
+				m.Cue = "A TEMPO!"
+				m.CueTime = .32
 			} else {
 				m.Progress = clamp32(m.Progress-0.06, 0, 1)
 				m.LastHitResult = -1
+				m.Cue = "TARDI"
+				if (m.BeatCursor-.5)*m.BeatDir < 0 {
+					m.Cue = "PRESTO"
+				}
+				m.CueTime = .4
 			}
 		}
 
@@ -322,6 +338,8 @@ type ComboState struct {
 	Failed         bool
 	Completed      bool
 	LastErrorFlash float32
+	WrongInput     bool // one update per rejected direction
+	StepFlash      float32
 	BufferDir      int
 	BufferTimer    float32
 }
@@ -339,6 +357,8 @@ func (c *ComboState) Start(synergyEmo bool, strictMode bool, rng *rand.Rand) {
 	c.Failed = false
 	c.Completed = false
 	c.LastErrorFlash = 0
+	c.WrongInput = false
+	c.StepFlash = 0
 	c.BufferDir = ActionNone
 	c.BufferTimer = 0
 	for i := 0; i < 4; i++ {
@@ -351,6 +371,8 @@ func (c *ComboState) Update(dt float32, playerInside bool, actionDir int) {
 	if !c.Active || c.Completed || c.Failed {
 		return
 	}
+	c.WrongInput = false
+	c.StepFlash = max(0, c.StepFlash-dt)
 	if c.LastErrorFlash > 0 {
 		c.LastErrorFlash -= dt
 		if c.LastErrorFlash < 0 {
@@ -387,11 +409,15 @@ func (c *ComboState) Update(dt float32, playerInside bool, actionDir int) {
 		c.BufferTimer = 0
 		expected := c.Sequence[c.ComboIndex]
 		if dir == expected {
+			c.LastErrorFlash = 0
+			c.StepFlash = 0.16
 			c.ComboIndex++
 			if c.ComboIndex >= 4 {
 				c.Completed = true
 			}
 		} else {
+			c.StepFlash = 0
+			c.WrongInput = true
 			c.LastErrorFlash = 0.28
 			if c.StrictMode {
 				// La Professoressa: "Bocciato!"

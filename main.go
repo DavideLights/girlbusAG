@@ -1,8 +1,8 @@
 package main
 
 import (
+	"image/color"
 	"log"
-	"math"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -18,20 +18,26 @@ import (
 
 // App implements ebiten.Game for GIRLBUS: NEON STOP.
 type App struct {
-	world           *game.World
-	bgWorld         *game.World
-	renderer        *render.Renderer
-	post            *render.PostProcessor
-	reader          *input.Reader
-	ui              *ui.Manager
-	audio           *audio.Engine
-	save            meta.SaveData
-	tracker         meta.RunTracker
-	overdriveAck    bool
-	lastPerfectAim  bool
-	tick            float32
-	modalGuardTimer float32
-	wasModalOpen    bool
+	arrival            int
+	seenDistrict       bool
+	seenCampus         bool
+	world              *game.World
+	renderer           *render.Renderer
+	post               *render.PostProcessor
+	reader             *input.Reader
+	ui                 *ui.Manager
+	audio              *audio.Engine
+	save               meta.SaveData
+	tracker            meta.RunTracker
+	overdriveAck       bool
+	lastPerfectAim     bool
+	tick               float32
+	modalGuardTimer    float32
+	wasModalOpen       bool
+	modalIndex         int
+	navFocus           bool
+	pointerX, pointerY float32
+	resumeTicks        int
 }
 
 // NewApp initializes persisted settings/profile, SpriteBank, PostProcessor, Audio, UI, and World.
@@ -53,23 +59,8 @@ func NewApp() *App {
 	audioEng := audio.NewEngine()
 	audioEng.SetVolumes(save.Settings.MasterVol, save.Settings.MusicVol, save.Settings.SFXVol)
 
-	bgWorld := game.NewWorldWithSeed(777)
-	// Place peaceful idle girls along sidewalks for the live animated Title Screen backdrop
-	for i := range bgWorld.Girls {
-		bgWorld.Girls[i].X = float32(140 + i*145)
-		if i%2 == 0 {
-			bgWorld.Girls[i].Y = 118
-		} else {
-			bgWorld.Girls[i].Y = 582
-		}
-	}
-	// Keep idle player off-screen so Title Screen shows only the street & idle girls
-	bgWorld.Player.X = -300
-	bgWorld.Player.Y = -300
-
-	return &App{
+	app := &App{
 		world:    game.NewWorld(),
-		bgWorld:  bgWorld,
 		renderer: renderer,
 		post:     render.NewPostProcessor(),
 		reader:   input.NewReader(),
@@ -78,30 +69,54 @@ func NewApp() *App {
 		save:     save,
 		tracker:  meta.NewRunTracker(),
 	}
+	app.ui.RestoreLine(save.Profile.LastLine)
+	app.applyPrefsToRenderer()
+	return app
 }
 
-func (a *App) startRun(bossRush bool) {
+func (a *App) startRun(bossRush, campus bool) {
 	seed := time.Now().UnixNano() & 0x7FFFFFFF
 	if seed == 0 {
 		seed = 12345
 	}
-	a.world = game.NewWorldWithOptions(seed, bossRush)
+	seen := &a.seenDistrict
+	if campus {
+		a.world = game.NewCampusWorld(seed)
+		seen = &a.seenCampus
+	} else {
+		a.world = game.NewWorldWithOptions(seed, bossRush)
+	}
+	if !bossRush && a.save.Profile.Records[a.world.MapID].Wins == 0 {
+		a.world.FirstTour()
+	}
+	a.arrival = 0
+	if !bossRush && !*seen && !a.save.Settings.Calm {
+		a.arrival = 135
+		*seen = true
+	}
+	a.renderer.ResetNotices()
 	a.tracker = meta.NewRunTracker()
 	a.overdriveAck = false
 	a.lastPerfectAim = false
 	a.modalGuardTimer = 0
 	a.wasModalOpen = false
+	a.resumeTicks = 0
+
 	a.ui.Scene = ui.ScenePlaying
 	a.applyPrefsToRenderer()
 }
 
 func (a *App) startTutorial() {
+	a.arrival = 0
 	a.world = game.NewTutorialWorld(&a.save)
+	a.renderer.ResetNotices()
 	a.tracker = meta.NewRunTracker()
 	a.overdriveAck = false
 	a.lastPerfectAim = false
 	a.modalGuardTimer = 0
 	a.wasModalOpen = false
+	a.resumeTicks = 0
+
 	a.ui.Scene = ui.ScenePlaying
 	a.applyPrefsToRenderer()
 }
@@ -113,28 +128,35 @@ func (a *App) applyPrefsToRenderer() {
 		a.save.Settings.ScreenShake,
 		a.save.Settings.ShowFPS,
 	)
-	a.renderer.SetDirInputMode(a.save.Settings.DirInputMode)
+	s := a.save.Settings
+	a.audio.SetPace([]float64{1, 0.85, 0.70}[s.Pace])
+	a.reader.Keys = input.Bindings(s.Keys)
+	for i, k := range a.reader.Keys {
+		a.renderer.Keys[i] = input.Label(k)
+	}
+	a.reader.Deadzone = []float32{0.22, 0.12, 0.32}[s.Deadzone]
+	a.renderer.Calm = s.Calm
+	a.renderer.HitMarker = s.HitMarker
+	a.renderer.SetActionPanel(a.save.Settings.SidePanel, a.save.Settings.DirInputMode == meta.DirModeLeft)
 }
 
 // Update advances menus or active gameplay simulation, audio ducking, and challenge tracking.
 func (a *App) Update() error {
 	const dt = float32(1.0 / 60.0)
 	a.tick += dt
-	a.renderer.AdvanceVisuals(dt)
-
-	if input.AnyInputJustPressed() {
-		a.audio.Unlock()
+	var live *game.World
+	if a.ui.Scene == ui.ScenePlaying && a.arrival == 0 && a.resumeTicks == 0 {
+		live = a.world
 	}
+	a.renderer.AdvanceVisuals(dt, live)
 
-	// Keep Title background camera gently panning over the Pop-Urban city
-	a.bgWorld.CameraX = (game.ArenaWidth - game.ScreenWidth) * 0.5 * (1.0 + float32(math.Sin(float64(a.tick*0.18))))
-	a.bgWorld.CameraY = (game.ArenaHeight - game.ScreenHeight) * 0.5 * (1.0 + float32(math.Cos(float64(a.tick*0.12))))
-	for i := range a.bgWorld.Girls {
-		a.bgWorld.Girls[i].AnimTimer += dt
+	if input.AnyInputJustPressed() || a.reader.UsingPad() {
+		a.audio.Unlock()
 	}
 
 	// Sync dynamic Synthwave BPM & Chronos/Pause low-pass filter
 	isPlaying := a.ui.Scene == ui.ScenePlaying
+	pace := []float32{1, 0.85, 0.7}[a.save.Settings.Pace]
 	isPaused := a.ui.Scene == ui.ScenePaused ||
 		a.ui.Scene == ui.SceneTutorial ||
 		a.ui.Scene == ui.SceneOptions ||
@@ -151,15 +173,19 @@ func (a *App) Update() error {
 		wanted = a.world.Police.Stars
 		chronos = a.world.Player.ChronosActive || a.world.BulletFreezeTimer > 0
 		fever = isPlaying && a.world.StreakCount >= 5
-		a.world.MusicBPM = a.audio.CurrentBPM()
+		a.world.MusicBPM = a.audio.CurrentBPM() / pace
 	}
-	a.audio.UpdateMusicState(isPlaying, tier, bossActive, wanted, chronos, isPaused)
+	a.audio.SetCampus(isPlaying && a.world != nil && a.world.IsCampus())
+	a.audio.UpdateMusicState(isPlaying, tier, bossActive, wanted, chronos, isPaused || a.world.Trial != nil)
 	a.audio.SetFever(fever)
 	feverLevel := float32(0)
 	if fever {
 		feverLevel = 1.0
 	} else if isPlaying && bossActive {
 		feverLevel = 0.40
+	}
+	if a.save.Settings.Calm {
+		feverLevel = 0
 	}
 	a.post.SetFever(feverLevel)
 	a.post.Advance(dt)
@@ -171,31 +197,64 @@ func (a *App) Update() error {
 	if a.ui.Scene != ui.ScenePlaying {
 		if a.ui.Scene == ui.SceneGameOver && input.IsRestartJustPressed() {
 			a.audio.PlaySFX(audio.SFXUIClick)
-			a.startRun(a.world != nil && a.world.BossRushMode)
+			a.startRun(a.world.BossRushMode, a.world.IsCampus())
 			return nil
 		}
 
 		mi := a.reader.ReadMenuInput()
+		if mi.Pad {
+			a.audio.Unlock()
+			a.renderer.PadActive = true
+		} else if mi.MouseLeftJustPressed {
+			a.renderer.PadActive = false
+		}
 		a.renderer.SetMouseScreen(mi.MouseX, mi.MouseY)
+		before := a.ui.SelectedLine()
 		res := a.ui.Update(mi, &a.save)
-		if res.PlaySFX {
+		if a.ui.SelectedLine() != before {
+			a.save.Profile.LastLine = a.ui.SelectedLine()
+			_ = meta.Save(a.save)
+		}
+		if res.Arrival {
+			a.audio.PlaySFX(audio.SFXKeyPickup)
+		} else if res.PlaySFX {
 			a.audio.PlaySFX(audio.SFXUIClick)
 		}
 
 		switch res.Action {
+		case ui.ActionCampusLab:
+			a.ui.BeginLab()
+			seen := a.seenCampus
+			a.startRun(false, true)
+			a.seenCampus = seen
+			a.arrival = 0
+			a.world.Lab = true
+			a.world.LabBest = a.save.Profile.Practice
+			if res.PracticeSlot > 0 {
+				a.world.Player.SelectedStopArch = game.Archetype(res.PracticeSlot - 1)
+				a.world.PracticeTrial(a.world.Player.SelectedStopArch)
+				a.world.Trial.WaitRelease = mi.MouseLeftPressed
+			}
+		case ui.ActionStartCampus:
+			a.startRun(false, true)
 		case ui.ActionStartNormal:
-			a.startRun(false)
+			a.startRun(false, false)
 		case ui.ActionStartTutorial:
 			a.startTutorial()
+			if res.PracticeSlot > 0 {
+				a.world.Player.SelectedStopArch = game.Archetype(res.PracticeSlot - 1)
+			}
 		case ui.ActionStartBossRush:
-			a.startRun(true)
+			a.startRun(true, false)
 		case ui.ActionResume:
+
+			a.resumeTicks = 90
 			a.ui.Scene = ui.ScenePlaying
 		case ui.ActionRestart:
 			if a.world != nil && a.world.TutorialMode {
 				a.startTutorial()
 			} else {
-				a.startRun(a.world != nil && a.world.BossRushMode)
+				a.startRun(a.world.BossRushMode, a.world.IsCampus())
 			}
 		case ui.ActionContinueOverdrive:
 			a.overdriveAck = true
@@ -220,6 +279,25 @@ func (a *App) Update() error {
 		return nil
 	}
 
+	if a.world.Lab {
+		return a.updateLab(dt * pace)
+	}
+	if a.arrival > 0 {
+		mi := a.reader.ReadMenuInput()
+		if !ebiten.IsFocused() || input.IsPauseJustPressed() {
+			a.arrival = 0
+		} else {
+			a.arrival--
+			if mi.Confirm || mi.Back || input.AnyInputJustPressed() {
+				a.arrival = 0
+			}
+			return nil
+		}
+	}
+	if !ebiten.IsFocused() && !a.world.PendingLevelUp && !a.world.ShopMenu.Active && !a.world.SlotModal.Active {
+		a.ui.OpenScene(ui.ScenePaused, ui.ScenePlaying)
+		return nil
+	}
 	// Pause toggle only when no in-run modal is capturing [ESC]
 	if !a.world.PendingLevelUp && !a.world.ShopMenu.Active && !a.world.SlotModal.Active {
 		if input.IsPauseJustPressed() {
@@ -229,42 +307,30 @@ func (a *App) Update() error {
 		}
 	}
 
+	if a.resumeTicks > 0 {
+		a.resumeTicks--
+		return nil
+	}
 	stopPhase := 0
-	stopScreenX, stopScreenY := game.FixedPadCenterX, game.FixedPadCenterY
+	stopScreenX, stopScreenY := a.world.DirectionOrigin()
+
 	canThrowExtraStop := a.world.Player.CanThrowStop(a.world.ActiveStopCount())
 	if !a.world.PendingLevelUp && !a.world.ShopMenu.Active && !a.world.SlotModal.Active {
-		bestD2 := float32(1e12)
-		safeTopY := a.world.StopSafeTopY()
-		for i := range a.world.Stops {
-			st := &a.world.Stops[i]
-			if !st.Active || st.BusRushTriggered || !st.PlayerInside {
-				continue
-			}
-			d2 := (a.world.Player.X-st.X)*(a.world.Player.X-st.X) + (a.world.Player.Y-st.Y)*(a.world.Player.Y-st.Y)
-			if d2 < bestD2 {
-				bestD2 = d2
-				if a.save.Settings.DirInputMode == meta.DirModeAroundStop {
-					stopScreenX, stopScreenY = game.ClampCompassScreenPos(
-						st.X-a.world.CameraX,
-						st.Y-a.world.CameraY,
-						safeTopY,
-					)
-				} else {
-					stopScreenX, stopScreenY = st.PadCenter()
-				}
-				if !st.Minigame.Completed {
-					if st.Arch == game.ArchStudent {
-						stopPhase = 2
-					} else {
-						stopPhase = 1
-					}
-				} else if st.Combo.Active && !st.Combo.Completed {
+		if st := a.world.FocusedStop(); st != nil && st.PlayerInside {
+			if !st.Minigame.Completed {
+				stopPhase = 1
+				if st.Arch == game.ArchStudent {
 					stopPhase = 2
 				}
+			} else if st.Combo.Active && !st.Combo.Completed {
+				stopPhase = 2
 			}
 		}
 	}
 
+	if a.world.Trial != nil {
+		stopPhase = 3
+	}
 	in := a.reader.Read(
 		a.world.CameraX,
 		a.world.CameraY,
@@ -276,10 +342,23 @@ func (a *App) Update() error {
 		a.save.Settings.ChronosToggle,
 	)
 
+	if a.world.Trial != nil {
+		a.world.Update(in, dt*pace)
+		a.processWorldEvents()
+		return nil
+	}
+	if a.world.PracticeComplete() && a.world.ActiveStopCount() == 0 && !a.world.PendingLevelUp && !a.world.ShopMenu.Active && !a.world.SlotModal.Active &&
+		(a.reader.PracticeStartPressed() || (in.MouseLeftJustPressed && render.PracticeStartRect().Contains(in.MouseScreenX, in.MouseScreenY))) {
+		a.audio.PlaySFX(audio.SFXUIClick)
+		a.startRun(false, false)
+		return nil
+	}
 	// Guard against accidental click-through during the first 0.30s after any modal opens
 	modalOpen := a.world.PendingLevelUp || a.world.ShopMenu.Active || a.world.SlotModal.Active
 	if modalOpen && !a.wasModalOpen {
 		a.modalGuardTimer = 0.30
+		a.modalIndex = 0
+		a.navFocus = a.renderer.PadActive
 	}
 	a.wasModalOpen = modalOpen
 	if a.modalGuardTimer > 0 {
@@ -344,7 +423,7 @@ func (a *App) Update() error {
 					return nil
 				}
 			}
-			for i := 0; i < int(game.ArchCount); i++ {
+			for i := 0; stopPhase != 2 && i < int(game.ArchCount); i++ {
 				if render.HotbarSlotRect(i).Contains(mx, my) {
 					in.SelectArchetype = i
 					in.ThrowJustPressed = false
@@ -369,35 +448,43 @@ func (a *App) Update() error {
 	}
 
 	a.renderer.SetAim(aimX, aimY)
+	if in.AimIsDirectional && a.reader.UsingPad() {
+		a.renderer.PadActive = true
+	}
+	if in.MouseScreenX != a.pointerX || in.MouseScreenY != a.pointerY || in.MouseLeftJustPressed {
+		a.pointerX, a.pointerY = in.MouseScreenX, in.MouseScreenY
+		a.renderer.PadActive = false
+		a.navFocus = false
+	}
 	a.renderer.SetMouseScreen(in.MouseScreenX, in.MouseScreenY)
+	if modalOpen {
+		a.navigateModal(&in)
+	}
 	a.renderer.SetMouseHoverDir(in.MouseHoverDir)
-	a.world.Update(in, dt)
+
+	a.world.Update(in, dt*pace)
 
 	if !a.world.TutorialMode && !a.world.PendingLevelUp && !a.world.ShopMenu.Active && !a.world.SlotModal.Active && !a.world.GameOver {
-		a.tracker.TickWanted(dt, a.world.Police.Stars)
+		a.tracker.TickWanted(dt*pace, a.world.Police.Stars)
 	}
 
 	a.processWorldEvents()
 
-	if !a.world.TutorialMode {
-		if a.world.GameOver {
-			prevBest := a.save.Profile.BestScore
-			a.tracker.FinalizeRun(a.world.Score, int(a.world.RunTime), a.world.GirlsBoarded, &a.save.Profile)
-			_ = meta.Save(a.save)
-			a.ui.SetEndRun(false, a.world, a.world.Score > prevBest, a.tracker.NewlyUnlocked)
-		} else if a.world.Victory && !a.overdriveAck {
-			prevBest := a.save.Profile.BestScore
-			a.tracker.FinalizeRun(a.world.Score, int(a.world.RunTime), a.world.GirlsBoarded, &a.save.Profile)
-			_ = meta.Save(a.save)
-			a.ui.SetEndRun(true, a.world, a.world.Score > prevBest, a.tracker.NewlyUnlocked)
-		}
+	if !a.world.TutorialMode && (a.world.GameOver || a.world.Victory && !a.overdriveAck) {
+		w, p := a.world, &a.save.Profile
+		won := !w.GameOver && w.Victory && !a.overdriveAck
+		best := p.Records[w.RecordID()].Score
+		p.FinishLine(w.RecordID(), w.Score, w.MaxStreak, w.TrialBest, won)
+		a.tracker.FinalizeRun(w.Score, int(w.RunTime), w.GirlsBoarded, p)
+		_ = meta.Save(a.save)
+		a.ui.SetEndRun(won, w, w.Score > best, a.tracker.NewlyUnlocked)
 	}
 
 	return nil
 }
 
 func (a *App) processWorldEvents() {
-	isTutorial := a.world != nil && a.world.TutorialMode
+	isTutorial := a.world != nil && (a.world.TutorialMode || a.world.Lab)
 	events := a.world.DrainEvents()
 	for _, ev := range events {
 		a.renderer.EmitWorldEvent(ev, a.world)
@@ -406,7 +493,7 @@ func (a *App) processWorldEvents() {
 			a.audio.PlaySFX(audio.SFXThrow)
 		case game.EventPerfectDrop:
 			a.audio.PlaySFX(audio.SFXPerfectDrop)
-			a.post.TriggerImpact(0.35)
+			a.triggerImpact(0.35)
 			if !isTutorial {
 				a.tracker.PerfectDrops++
 			}
@@ -427,14 +514,24 @@ func (a *App) processWorldEvents() {
 				step = 3
 			}
 			a.audio.PlaySFX(audio.SFXComboStep1 + audio.SFXID(step))
+		case game.EventCampusSound:
+			if ev.Value == game.CueMiss {
+				a.audio.PlaySFX(audio.SFXMinigameMiss)
+			} else {
+				a.audio.PlaySFX(audio.SFXNote0 + audio.SFXID(ev.Value))
+			}
 		case game.EventBusRush:
-			a.audio.PlaySFX(audio.SFXBusHorn)
-			a.post.TriggerImpact(0.25)
+			if a.world.IsCampus() {
+				a.audio.PlaySFX(audio.SFXPortal)
+			} else {
+				a.audio.PlaySFX(audio.SFXBusHorn)
+			}
+			a.triggerImpact(0.25)
 		case game.EventDash:
 			a.audio.PlaySFX(audio.SFXDash)
 		case game.EventPlayerHit:
 			a.audio.PlaySFX(audio.SFXPlayerHit)
-			a.post.TriggerImpact(0.72)
+			a.triggerImpact(0.72)
 			if !isTutorial {
 				a.tracker.OnPlayerHit(ev.Flag)
 			}
@@ -445,12 +542,12 @@ func (a *App) processWorldEvents() {
 		case game.EventBossBreak:
 			a.audio.PlaySFX(audio.SFXBossBreak)
 			if ev.Flag {
-				a.post.TriggerImpact(1.0)
+				a.triggerImpact(1.0)
 			} else {
-				a.post.TriggerImpact(0.85)
+				a.triggerImpact(0.85)
 			}
 		case game.EventBossDefeated:
-			a.post.TriggerImpact(1.0)
+			a.triggerImpact(1.0)
 			if !isTutorial {
 				starsArg := 0
 				if ev.Flag {
@@ -468,7 +565,7 @@ func (a *App) processWorldEvents() {
 			a.audio.PlaySFX(audio.SFXSlotWin)
 		case game.EventSlotJackpot:
 			a.audio.PlaySFX(audio.SFXSlotJackpot)
-			a.post.TriggerImpact(0.65)
+			a.triggerImpact(0.65)
 			if !isTutorial {
 				a.tracker.JackpotWon = true
 			}
@@ -486,7 +583,7 @@ func (a *App) processWorldEvents() {
 			a.audio.PlaySFX(audio.SFXSlotTick)
 		case game.EventDashParry:
 			a.audio.PlaySFX(audio.SFXPerfectDrop)
-			a.post.TriggerImpact(0.30)
+			a.triggerImpact(0.30)
 		case game.EventStopRecall:
 			a.audio.PlaySFX(audio.SFXThrow)
 		case game.EventSlipstream:
@@ -504,17 +601,38 @@ func (a *App) processWorldEvents() {
 		case game.EventStopShieldHit:
 			if ev.Flag {
 				a.audio.PlaySFX(audio.SFXShieldBreak)
-				a.post.TriggerImpact(0.35)
+				a.triggerImpact(0.35)
 			} else {
 				a.audio.PlaySFX(audio.SFXShieldBlock)
 			}
 		case game.EventBossKeyGained:
 			a.audio.PlaySFX(audio.SFXKeyPickup)
+		case game.EventCatFound, game.EventStampFound:
+			if !isTutorial && !a.world.Lab {
+				n := a.world.CatsFound
+				id, title := "cats", "Gattaro Neon"
+				if ev.Kind == game.EventStampFound {
+					n = a.world.StampsFound
+					id, title = "stamps", "Con lode"
+				}
+				if a.save.Profile.FindSecret(a.world.MapID, n, id) {
+					a.renderer.ShowChallengeToast("Titolo / " + title)
+					a.tracker.NewlyUnlocked = append(a.tracker.NewlyUnlocked, meta.ChallengeDef{ID: id, TitleIT: "Esplorazione completa", RewardIT: "Titolo " + title})
+				}
+				_ = meta.Save(a.save)
+			}
+			if ev.Flag {
+				a.audio.PlaySFX(audio.SFXChallengeUnlock)
+			} else {
+				a.audio.PlaySFX(audio.SFXKeyPickup)
+			}
 		case game.EventChestOpened:
 			a.audio.PlaySFX(audio.SFXChestOpen)
 		case game.EventDistrictEventStart:
-			a.post.TriggerImpact(0.42)
-			if game.DistrictEventKind(ev.Value) == game.DistrictEventZTLJam {
+			a.triggerImpact(0.42)
+			if a.world.IsCampus() {
+				a.audio.PlaySFX(audio.SFXBell)
+			} else if game.DistrictEventKind(ev.Value) == game.DistrictEventZTLJam {
 				a.audio.PlaySFX(audio.SFXPoliceSiren)
 			} else {
 				a.audio.PlaySFX(audio.SFXLevelUp)
@@ -538,18 +656,32 @@ func (a *App) processWorldEvents() {
 // Draw renders the world through the Kage post-processing shader, then draws razor-sharp
 // HUD, overlays, and UI menus directly onto screen with zero CRT distortion.
 func (a *App) Draw(screen *ebiten.Image) {
-	buf := a.post.BeginScene()
 	a.renderer.SetPlayingActive(a.ui.Scene == ui.ScenePlaying)
 
-	useTitleBg := a.ui.Scene == ui.SceneTitle ||
-		((a.ui.Scene == ui.SceneTutorial || a.ui.Scene == ui.SceneOptions || a.ui.Scene == ui.SceneControls || a.ui.Scene == ui.SceneChallenges) &&
-			a.ui.ReturnScene == ui.SceneTitle)
-
-	activeWorld := a.world
-	if useTitleBg {
-		activeWorld = a.bgWorld
+	if a.ui.HomeBackground() {
+		mx, my := ebiten.CursorPosition()
+		a.ui.Draw(screen, a.renderer, &a.save, a.world, float32(mx), float32(my))
+		return
 	}
-	a.renderer.DrawWorldScene(buf, activeWorld, false)
+	buf := a.post.BeginScene()
+	activeWorld := a.world
+	intro := a.arrival > 0 && a.ui.Scene == ui.ScenePlaying
+	if intro {
+		// Pan only the view. Simulation and controls start on the first live tick.
+		x, y := activeWorld.CameraX, activeWorld.CameraY
+		a.renderer.SetPlayingActive(false)
+		t := float32(a.arrival) / 135
+		ease := t * t * (3 - 2*t)
+		activeWorld.CameraX = x * (1 - ease)
+		if activeWorld.IsCampus() {
+			activeWorld.CameraX = x - 64*ease
+		}
+		activeWorld.CameraY = y + (game.CameraTop-y)*ease
+		a.renderer.DrawWorldScene(buf, activeWorld, false)
+		activeWorld.CameraX, activeWorld.CameraY = x, y
+	} else {
+		a.renderer.DrawWorldScene(buf, activeWorld, false)
+	}
 
 	var chronosAmt float32
 	if a.ui.Scene == ui.ScenePlaying && a.world != nil && (a.world.Player.ChronosActive || a.world.BulletFreezeTimer > 0) {
@@ -560,10 +692,27 @@ func (a *App) Draw(screen *ebiten.Image) {
 		rewindAmt = 0.85
 	}
 
+	if a.save.Settings.Calm {
+		chronosAmt = 0
+		rewindAmt = 0
+	}
 	a.post.Present(screen, a.save.Settings.FilterMode, a.tick, chronosAmt, rewindAmt)
 
-	if !useTitleBg {
-		a.renderer.DrawHUDAndOverlays(screen, a.world)
+	if intro {
+		if a.arrival > 30 {
+			title, line := "CENTRO NEON", "LINEA 01"
+			if activeWorld.IsCampus() {
+				a.renderer.DrawCampusArrival(screen)
+				return
+			}
+			a.renderer.DrawScaledText(screen, title, 33, 268, 2, color.RGBA{255, 240, 201, 255}, color.RGBA{43, 19, 46, 255})
+			a.renderer.DrawTextColored(screen, line+"   /   PREMI PER SALTARE", 34, 301, color.White)
+		}
+		return
+	}
+	a.renderer.DrawHUDAndOverlays(screen, a.world)
+	if a.resumeTicks > 0 && a.ui.Scene == ui.ScenePlaying {
+		a.renderer.DrawScaledText(screen, []string{"1", "2", "3"}[(a.resumeTicks-1)/30], 310, 135, 4, color.White, color.Black)
 	}
 	if a.ui.Scene != ui.ScenePlaying {
 		mx, my := ebiten.CursorPosition()
@@ -577,6 +726,7 @@ func (a *App) Layout(_, _ int) (int, int) {
 }
 
 func main() {
+	ebiten.SetRunnableOnUnfocused(true)
 	ebiten.SetWindowSize(1280, 720)
 	ebiten.SetWindowTitle("GIRLBUS: NEON STOP")
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
@@ -584,4 +734,124 @@ func main() {
 	if err := ebiten.RunGame(NewApp()); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func (a *App) navigateModal(in *game.InputState) {
+	mi := a.reader.ReadMenuInput()
+	if a.modalGuardTimer > 0 {
+		in.ChooseUpgrade = -1
+		in.ShopAction = game.ShopActionNone
+		in.SlotSpinJustPressed = false
+	}
+	if a.world.SlotModal.Active {
+		return
+	}
+	n := 3
+	if a.world.ShopMenu.Active {
+		n = 4
+	}
+	if mi.Up || mi.Left || mi.Down || mi.Right {
+		delta := 1
+		if mi.Up || mi.Left {
+			delta = -1
+		}
+		a.modalIndex = (a.modalIndex + delta + n) % n
+		a.navFocus = true
+	}
+	if mi.Confirm && a.modalGuardTimer <= 0 {
+		if !a.navFocus {
+			for i := 0; i < n; i++ {
+				rect := render.LevelUpCardRect(i)
+				if n == 4 {
+					rect = render.ShopChoiceRect(i)
+				}
+				if rect.Contains(in.MouseScreenX, in.MouseScreenY) {
+					a.modalIndex = i
+				}
+			}
+		}
+		a.navFocus = true
+		if n == 3 {
+			in.ChooseUpgrade = a.modalIndex
+		} else {
+			in.ShopAction = a.modalIndex + 1
+		}
+	}
+	if a.navFocus {
+		rect := render.LevelUpCardRect(a.modalIndex)
+		if n == 4 {
+			rect = render.ShopChoiceRect(a.modalIndex)
+		}
+		a.renderer.SetMouseScreen(rect.X+5, rect.Y+5)
+	}
+}
+
+func (a *App) triggerImpact(v float32) {
+	if !a.save.Settings.Calm {
+		a.post.TriggerImpact(v)
+	}
+}
+
+func (a *App) updateLab(dt float32) error {
+	if !ebiten.IsFocused() {
+		return nil
+	}
+	w := a.world
+	mi := a.reader.ReadMenuInput()
+	a.renderer.SetMouseScreen(mi.MouseX, mi.MouseY)
+	if mi.Pad {
+		a.renderer.PadActive = true
+	} else if mi.MouseLeftJustPressed {
+		a.renderer.PadActive = false
+	}
+	if mi.Back && w.Trial == nil || input.IsPauseJustPressed() {
+		if w.Trial != nil {
+			w.Trial = nil
+		} else {
+			a.ui.LeaveLab()
+		}
+		return nil
+	}
+	p := &w.Player
+	in := a.reader.Read(w.CameraX, w.CameraY, int(p.SelectedStopArch), 3, 0, 0, false, false)
+	if w.Trial != nil {
+		a.pointerX, a.pointerY = mi.MouseX, mi.MouseY
+		w.Update(in, dt)
+		if w.Trial == nil && a.save.Profile.Practice != w.LabBest {
+			a.save.Profile.Practice = w.LabBest
+			_ = meta.Save(a.save)
+		}
+		a.processWorldEvents()
+		return nil
+	}
+	k := int(p.SelectedStopArch)
+	if mi.Left || mi.Up {
+		k = (k + 3) % 4
+	}
+	if mi.Right || mi.Down {
+		k = (k + 1) % 4
+	}
+	start := mi.Confirm
+	if in.SelectArchetype >= 0 {
+		k = in.SelectArchetype
+		start = true
+	}
+	for i := 0; i < 4; i++ {
+		if (mi.MouseLeftJustPressed || (!start && (mi.MouseX != a.pointerX || mi.MouseY != a.pointerY))) && render.LabCard(i).Contains(mi.MouseX, mi.MouseY) {
+			k = i
+			start = start || mi.MouseLeftJustPressed
+		}
+	}
+	a.pointerX, a.pointerY = mi.MouseX, mi.MouseY
+	p.SelectedStopArch = game.Archetype(k)
+	if mi.MouseLeftJustPressed && render.LabBack.Contains(mi.MouseX, mi.MouseY) {
+		a.ui.LeaveLab()
+		return nil
+	}
+	if start {
+		w.PracticeTrial(p.SelectedStopArch)
+		w.Trial.WaitRelease = in.MouseHeld || in.ActionHeld
+		a.audio.PlaySFX(audio.SFXUIClick)
+	}
+	return nil
 }

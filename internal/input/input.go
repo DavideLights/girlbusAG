@@ -11,6 +11,8 @@ import (
 
 // MenuInput represents unified navigation/click input for Title, Pause, Options, Controls, and End screens.
 type MenuInput struct {
+	Lab, Pad             bool
+	PracticeSlot         int
 	Up                   bool
 	Down                 bool
 	Left                 bool
@@ -25,6 +27,8 @@ type MenuInput struct {
 
 // Reader tracks stateful input helpers (touch drag origin, archetype cycling, aim mode, gamepad buffer) across frames.
 type Reader struct {
+	Keys          [10]ebiten.Key
+	Deadzone      float32
 	touchIDs      []ebiten.TouchID
 	gamepadIDs    []ebiten.GamepadID
 	moveTouchID   ebiten.TouchID
@@ -48,7 +52,7 @@ var defaultReader = NewReader()
 // NewReader creates a stateful cross-platform input reader.
 func NewReader() *Reader {
 	return &Reader{
-		currentArch: int(game.ArchEmo),
+		Keys: Defaults, currentArch: int(game.ArchEmo),
 	}
 }
 
@@ -59,7 +63,7 @@ func ReadInput(camX, camY float32) game.InputState {
 
 // Read collects Keyboard + Mouse, Gamepad, and Touch input into a single game.InputState.
 // stopPhase: 0=none, 1=1-button minigame (Emo/Kawaii/Gyaru), 2=directional minigame/combo (Pragmata/Phase2).
-func (r *Reader) Read(camX, camY float32, activeArch int, stopPhase int, stopScreenX, stopScreenY float32, canThrowExtraStop bool, chronosToggle bool) game.InputState {
+func (r *Reader) Read(camX, camY float32, activeArch int, stopPhase int, originX, originY float32, canThrowExtraStop bool, chronosToggle bool) game.InputState {
 	_ = canThrowExtraStop
 	r.currentArch = activeArch
 
@@ -75,16 +79,16 @@ func (r *Reader) Read(camX, camY float32, activeArch int, stopPhase int, stopScr
 	var mx, my float32
 
 	// 1. Keyboard movement (WASD only; all minigames/combos are Mouse-driven)
-	if ebiten.IsKeyPressed(ebiten.KeyW) {
+	if ebiten.IsKeyPressed(r.Keys[0]) {
 		my -= 1
 	}
-	if ebiten.IsKeyPressed(ebiten.KeyS) {
+	if ebiten.IsKeyPressed(r.Keys[2]) {
 		my += 1
 	}
-	if ebiten.IsKeyPressed(ebiten.KeyA) {
+	if ebiten.IsKeyPressed(r.Keys[1]) {
 		mx -= 1
 	}
-	if ebiten.IsKeyPressed(ebiten.KeyD) {
+	if ebiten.IsKeyPressed(r.Keys[3]) {
 		mx += 1
 	}
 
@@ -93,7 +97,10 @@ func (r *Reader) Read(camX, camY float32, activeArch int, stopPhase int, stopScr
 	if len(r.gamepadIDs) > 0 {
 		gid := r.gamepadIDs[0]
 		if ebiten.IsStandardGamepadLayoutAvailable(gid) {
-			const deadzone = 0.22
+			deadzone := r.Deadzone
+			if deadzone == 0 {
+				deadzone = 0.22
+			}
 			ax := float32(ebiten.StandardGamepadAxisValue(gid, ebiten.StandardGamepadAxisLeftStickHorizontal))
 			ay := float32(ebiten.StandardGamepadAxisValue(gid, ebiten.StandardGamepadAxisLeftStickVertical))
 			if float32(math.Abs(float64(ax))) > deadzone {
@@ -223,33 +230,33 @@ func (r *Reader) Read(camX, camY float32, activeArch int, stopPhase int, stopScr
 	st.MoveY = my
 
 	// 4. Dash, Chronos, Throw, Recall, Interact, Cancel, Slot Spin
-	if inpututil.IsKeyJustPressed(ebiten.KeySpace) ||
+	if inpututil.IsKeyJustPressed(r.Keys[4]) ||
 		inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
 		st.DashJustPressed = true
 	}
 
 	if ebiten.IsKeyPressed(ebiten.KeyShiftLeft) ||
-		ebiten.IsKeyPressed(ebiten.KeyQ) ||
+		ebiten.IsKeyPressed(r.Keys[5]) ||
 		ebiten.IsMouseButtonPressed(ebiten.MouseButtonMiddle) {
 		st.ChronosHeld = true
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyShiftLeft) ||
-		inpututil.IsKeyJustPressed(ebiten.KeyQ) ||
+		inpututil.IsKeyJustPressed(r.Keys[5]) ||
 		inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonMiddle) {
 		st.ChronosJustPressed = true
 	}
 
-	kbThrow := inpututil.IsKeyJustPressed(ebiten.KeyF) || inpututil.IsKeyJustPressed(ebiten.KeyEnter)
+	kbThrow := inpututil.IsKeyJustPressed(r.Keys[6]) || inpututil.IsKeyJustPressed(ebiten.KeyEnter)
 	mouseThrow := inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft)
 	if mouseThrow || kbThrow {
 		st.ThrowJustPressed = true
 	}
 
-	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
+	if inpututil.IsKeyJustPressed(r.Keys[7]) {
 		st.RecallJustPressed = true
 	}
 
-	if inpututil.IsKeyJustPressed(ebiten.KeyE) {
+	if inpututil.IsKeyJustPressed(r.Keys[8]) {
 		st.InteractJustPressed = true
 	}
 
@@ -272,6 +279,7 @@ func (r *Reader) Read(camX, camY float32, activeArch int, stopPhase int, stopScr
 	st.MouseScreenX = float32(curX)
 	st.MouseScreenY = float32(curY)
 	st.MouseLeftJustPressed = mouseThrow
+	st.MouseHeld = ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)
 
 	mouseClicked := mouseThrow || inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight)
 	if cursorMoved || mouseClicked {
@@ -304,7 +312,7 @@ func (r *Reader) Read(camX, camY float32, activeArch int, stopPhase int, stopScr
 	} else if inpututil.IsKeyJustPressed(ebiten.KeyDigit4) || inpututil.IsKeyJustPressed(ebiten.KeyNumpad4) {
 		st.SelectArchetype = int(game.ArchGyaru)
 		st.ShopAction = game.ShopActionUpgrade
-	} else if inpututil.IsKeyJustPressed(ebiten.KeyTab) {
+	} else if inpututil.IsKeyJustPressed(r.Keys[9]) {
 		st.SelectArchetype = (r.currentArch + 1) % int(game.ArchCount)
 	} else {
 		_, wy := ebiten.Wheel()
@@ -322,10 +330,10 @@ func (r *Reader) Read(camX, camY float32, activeArch int, stopPhase int, stopScr
 	// While inside an active stop (Phase 1 or Phase 2), LMB ALWAYS drives the minigame/combo
 	// regardless of cursor distance so the player never accidentally mis-throws.
 	if stopPhase > 0 {
-		mDir, mHeld, mHover, suppressThrow := ResolveStopMouseInput(
+		mDir, mHeld, mHover, suppressThrow := resolveStopMouseInput(
 			stopPhase,
 			float32(curX), float32(curY),
-			stopScreenX, stopScreenY,
+			originX, originY,
 			st.MouseLeftJustPressed,
 			ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft),
 		)
@@ -385,13 +393,16 @@ func (r *Reader) Read(camX, camY float32, activeArch int, stopPhase int, stopScr
 	return st
 }
 
-// ComputeMouseCardinalDir maps a cursor screen position relative to an origin (e.g. Bus Stop center)
+// ComputeMouseCardinalDir maps a cursor screen position relative to Alfredo
 // into the nearest cardinal ActionDir (Up/Right/Down/Left), responding cleanly even near center.
 func ComputeMouseCardinalDir(cursorX, cursorY, originX, originY float32) int {
 	dx := cursorX - originX
 	dy := cursorY - originY
 	absX := float32(math.Abs(float64(dx)))
 	absY := float32(math.Abs(float64(dy)))
+	if absX <= 3 && absY <= 3 {
+		return game.ActionNone
+	}
 	if absX > absY {
 		if dx >= 0 {
 			return game.ActionRight
@@ -404,16 +415,16 @@ func ComputeMouseCardinalDir(cursorX, cursorY, originX, originY float32) int {
 	return game.ActionUp
 }
 
-// ResolveStopMouseInput resolves Mouse-Only controls for Phase 1 (1-button minigame) and
-// Phase 2 (Pragmata 4x4 Grid & 4-Step Boarding Combo), returning the action direction,
-// hold flag, live hover direction for UI highlight, and whether LMB throw should be suppressed.
-func ResolveStopMouseInput(stopPhase int, curX, curY, stopScreenX, stopScreenY float32, lmbJustPressed, lmbHeld bool) (actionDir int, actionHeld bool, hoverDir int, suppressThrow bool) {
+func resolveStopMouseInput(stopPhase int, curX, curY, originX, originY float32, lmbJustPressed, lmbHeld bool) (actionDir int, actionHeld bool, hoverDir int, suppressThrow bool) {
 	actionDir = game.ActionNone
 	hoverDir = game.ActionNone
 	if stopPhase <= 0 {
 		return actionDir, false, hoverDir, false
 	}
 
+	if stopPhase == 3 {
+		return actionDir, false, hoverDir, true
+	}
 	if stopPhase == 1 {
 		if lmbJustPressed {
 			actionDir = game.ActionUp
@@ -426,7 +437,7 @@ func ResolveStopMouseInput(stopPhase int, curX, curY, stopScreenX, stopScreenY f
 	}
 
 	// stopPhase == 2: Pragmata 4x4 Grid & 4-Step Boarding Combo
-	hoverDir = ComputeMouseCardinalDir(curX, curY, stopScreenX, stopScreenY)
+	hoverDir = ComputeMouseCardinalDir(curX, curY, originX, originY)
 	if lmbJustPressed {
 		actionDir = hoverDir
 		suppressThrow = true
@@ -464,6 +475,7 @@ func (r *Reader) ReadMenuInput() MenuInput {
 		scrollX = -scrollY
 	}
 	mi := MenuInput{
+		Lab:                  inpututil.IsKeyJustPressed(ebiten.KeyP),
 		Up:                   inpututil.IsKeyJustPressed(ebiten.KeyW) || inpututil.IsKeyJustPressed(ebiten.KeyArrowUp),
 		Down:                 inpututil.IsKeyJustPressed(ebiten.KeyS) || inpututil.IsKeyJustPressed(ebiten.KeyArrowDown),
 		Left:                 inpututil.IsKeyJustPressed(ebiten.KeyA) || inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft),
@@ -477,6 +489,11 @@ func (r *Reader) ReadMenuInput() MenuInput {
 		MapScroll:            scrollX,
 	}
 
+	for i := 0; i < 4; i++ {
+		if inpututil.IsKeyJustPressed(ebiten.KeyDigit1+ebiten.Key(i)) || inpututil.IsKeyJustPressed(ebiten.KeyNumpad1+ebiten.Key(i)) {
+			mi.PracticeSlot = i + 1
+		}
+	}
 	r.gamepadIDs = ebiten.AppendGamepadIDs(r.gamepadIDs[:0])
 	if len(r.gamepadIDs) > 0 {
 		gid := r.gamepadIDs[0]
@@ -493,6 +510,10 @@ func (r *Reader) ReadMenuInput() MenuInput {
 			if inpututil.IsStandardGamepadButtonJustPressed(gid, ebiten.StandardGamepadButtonLeftRight) {
 				mi.Right = true
 			}
+			if inpututil.IsStandardGamepadButtonJustPressed(gid, ebiten.StandardGamepadButtonRightTop) {
+				mi.Lab = true
+				mi.Pad = true
+			}
 			if inpututil.IsStandardGamepadButtonJustPressed(gid, ebiten.StandardGamepadButtonRightBottom) {
 				mi.Confirm = true
 			}
@@ -502,6 +523,14 @@ func (r *Reader) ReadMenuInput() MenuInput {
 		}
 	}
 
+	if len(r.gamepadIDs) > 0 {
+		id := r.gamepadIDs[0]
+		for _, button := range []ebiten.StandardGamepadButton{ebiten.StandardGamepadButtonLeftTop, ebiten.StandardGamepadButtonLeftBottom, ebiten.StandardGamepadButtonLeftLeft, ebiten.StandardGamepadButtonLeftRight, ebiten.StandardGamepadButtonRightBottom, ebiten.StandardGamepadButtonRightRight} {
+			if inpututil.IsStandardGamepadButtonJustPressed(id, button) {
+				mi.Pad = true
+			}
+		}
+	}
 	return mi
 }
 
@@ -512,7 +541,9 @@ func IsRestartJustPressed() bool {
 
 // IsPauseJustPressed reports whether Escape or P was just pressed to toggle pause.
 func IsPauseJustPressed() bool {
-	return inpututil.IsKeyJustPressed(ebiten.KeyEscape) || inpututil.IsKeyJustPressed(ebiten.KeyP)
+	var ids [4]ebiten.GamepadID
+	pads := ebiten.AppendGamepadIDs(ids[:0])
+	return inpututil.IsKeyJustPressed(ebiten.KeyEscape) || inpututil.IsKeyJustPressed(ebiten.KeyP) || (len(pads) > 0 && inpututil.IsStandardGamepadButtonJustPressed(pads[0], ebiten.StandardGamepadButtonCenterRight))
 }
 
 // AnyInputJustPressed reports whether any key, mouse button, or touch occurred this frame (for audio unlock).
@@ -538,3 +569,5 @@ func clampF(v, lo, hi float32) float32 {
 	}
 	return v
 }
+
+func (r *Reader) UsingPad() bool { return r.aimMode == 2 }

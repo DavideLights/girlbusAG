@@ -89,16 +89,14 @@ func renderSFX(durationSec float64, fn func(i int, t, dt, dur float64) (float64,
 }
 
 func buildComboStepSFX(freq float64, dur float64) []byte {
-	var ph1, ph2, ph3 float64
+	// A short bell attack cuts through the beat. Let the body decay
+	// before the next note even on a quick four-tap sequence.
 	return renderSFX(dur, func(_ int, t, dt, d float64) (float64, float64) {
-		ph1 += freq * dt
-		ph2 += (freq * 1.004) * dt
-		ph3 += (freq * 2.0) * dt
-		env := math.Exp(-t * (7.5 / d * 0.14))
-		sparkle := math.Exp(-t * 24.0)
-		l := (oscTri(ph1)*0.55 + oscSaw(ph2)*0.25 + oscSine(ph3)*0.20*sparkle) * env * 0.72
-		r := (oscTri(ph2)*0.55 + oscSaw(ph1)*0.25 + oscSine(ph3)*0.20*sparkle) * env * 0.72
-		return l, r
+		phase := freq * t
+		body := .52 * oscSine(phase) * math.Exp(-4*t/d)
+		bell := .19 * oscSine(phase*2.01) * math.Exp(-35*t)
+		soft := .13 * math.Exp(-5*t/d)
+		return body + bell + soft*oscTri(phase*.997), body + bell + soft*oscTri(phase*1.003)
 	})
 }
 
@@ -202,17 +200,23 @@ func buildSFXBank() [sfxCount][]byte {
 		})
 	}
 
-	// 6-9. SFXComboStep1..4: ascending pentatonic steps (C5, E5, G5, C6).
+	// 6-9. SFXComboStep1..4: ascending major arpeggio (C5, E5, G5, C6).
 	bank[SFXComboStep1] = buildComboStepSFX(523.25, 0.14)
 	bank[SFXComboStep2] = buildComboStepSFX(659.25, 0.14)
 	bank[SFXComboStep3] = buildComboStepSFX(783.99, 0.14)
-	bank[SFXComboStep4] = buildComboStepSFX(1046.50, 0.22)
+	bank[SFXComboStep4] = buildComboStepSFX(1046.50, 0.30)
 
 	// 10. SFXBusHorn: bold twin-tone retro neon bus horn + rush whoosh.
 	{
 		var ph1, ph2, lp float64
 		rng := sfxRNG(0x55AA33CC)
-		bank[SFXBusHorn] = renderSFX(0.38, func(_ int, t, dt, d float64) (float64, float64) {
+		bank[SFXBusHorn] = renderSFX(0.44, func(_ int, t, dt, d float64) (float64, float64) {
+			// Reserve the first 60 ms for the final C before the horn answers.
+			if t < .06 {
+				return 0, 0
+			}
+			t -= .06
+			d -= .06
 			ph1 += 220.0 * dt
 			ph2 += 277.18 * dt
 			// Double-honk cadence: short honk 0..0.09s, main blast 0.12..0.38s.
@@ -468,5 +472,45 @@ func buildSFXBank() [sfxCount][]byte {
 		})
 	}
 
+	bank[SFXBell] = renderSFX(1.05, func(_ int, t, dt, d float64) (float64, float64) {
+		ring := func(t, hz float64) float64 {
+			if t < 0 {
+				return 0
+			}
+			return (oscSine(hz*t) + .34*oscSine(hz*2.01*t) + .12*oscSine(hz*3.97*t)) * .31 * math.Exp(-t*6.8) * min(1, t*260)
+		}
+		a, b := ring(t, 659.25), ring(t-.28, 523.25)
+		return a + b*.78, b + a*.78
+	})
+	// A pentatonic guitar phrase and the four tactile campus sounds.
+	for i, hz := range []float64{659.25, 783.99, 587.33, 440} {
+		bank[int(SFXNote0)+i] = renderSFX(.39, func(_ int, t, dt, d float64) (float64, float64) {
+			p := hz * t
+			v := .29 * (oscSine(p) + .42*oscSine(2*p) + .19*oscSine(p*3.01) + .4*oscSine(p/2)) * math.Exp(-t*9)
+			return v, v
+		})
+	}
+	for _, kind := range []SFXID{SFXVolley, SFXPen, SFXSpray, SFXWipe, SFXPortal} {
+		rng := sfxRNG(97531)
+		bank[kind] = renderSFX(map[SFXID]float64{SFXVolley: .19, SFXPen: .10, SFXSpray: .32, SFXWipe: .13, SFXPortal: .76}[kind], func(_ int, t, dt, d float64) (float64, float64) {
+			x := t / d
+			n := rng.next()
+			v := .06 * n * math.Sin(x*math.Pi)
+			switch kind {
+			case SFXVolley:
+				v = .56 * (oscSine((218-420*t)*t) + .38*n) * math.Exp(-t*29)
+			case SFXPen:
+				v *= .38 + .14*oscSine(36*t)
+			case SFXSpray:
+				v *= 2.6 * (1 - x)
+			case SFXWipe:
+				v = .05*oscSine(t*(460+180*x))*math.Sin(x*math.Pi) + v*.42
+			case SFXPortal:
+				v = .23 * (oscSine(t*(155+388*x)) + n*.56 + oscSine(t*(422-155*x))*.55) * math.Sin(x*math.Pi)
+				return v * (1 - x), v * x
+			}
+			return v, v
+		})
+	}
 	return bank
 }

@@ -81,17 +81,17 @@ func (b *Boss) Spawn(kind BossKind, spawnX, spawnY float32) {
 func BossGimmickHint(kind BossKind) string {
 	switch kind {
 	case BossBestFriend:
-		return "RESPINGE LE RAGAZZE - AGGANCIALA PRIMA CHE SCAPPI!"
+		return "Respinge le passeggere. Punta la fermata su di lei."
 	case BossLover:
-		return "2 OLOGRAMMI ESCA - COLPISCI LA VERA (AURA ORO)!"
+		return "Ignora le copie. Mira al cerchio dorato."
 	case BossProfessor:
-		return "LASER A CROCE - COMBO SEVERA (ZERO ERRORI)!"
+		return "Evita la croce. Nella combo non puoi sbagliare."
 	case BossExecutive:
-		return "INCLUDI LE STAGISTE ORBITANTI PER ROMPERE LO SCUDO!"
+		return "Includi le stagiste nel cerchio della fermata."
 	case BossRector:
-		return "ZTL MARZIALE - LANCIA PERFECT DROP O +1 STELLA!"
+		return "Mira al centro per evitare una stella di polizia."
 	case BossMom:
-		return "CIABATTE A RICERCA - SE COLPITO PERDI 1 FERMATA!"
+		return "Schiva le ciabatte o perderai una fermata."
 	default:
 		return "AGGANCIALA CON UNA FERMATA E CHIUDI LA COMBO!"
 	}

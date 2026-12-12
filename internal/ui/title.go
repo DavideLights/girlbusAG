@@ -6,6 +6,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
+	"girlbusAG/internal/game"
 	"girlbusAG/internal/meta"
 	"girlbusAG/internal/render"
 )
@@ -31,70 +32,75 @@ func drawPixelLettering(dst *ebiten.Image, lettering []string, x, y, size float3
 }
 
 func (m *Manager) drawTitle(dst *ebiten.Image, r *render.Renderer, save *meta.SaveData, mx, my float32) {
-	screenShade(dst, 154)
-	fill(dst, 0, 0, 310, 330, render.PremulColor(menuInk, 224))
-	for i := 0; i < 4; i++ {
-		fill(dst, 310+float32(i)*5, 0, 5, 330, render.PremulColor(menuInk, uint8(184-i*45)))
+
+	for i := 0; i < 12; i++ {
+		fill(dst, 0, 0, 340-float32(i*6), 241, render.PremulColor(menuInk, 37))
 	}
 	if m.titleArt == nil {
 		m.titleArt = ebiten.NewImage(310, 144)
 		drawTitleArt(m.titleArt, r)
 	}
-	dst.DrawImage(m.titleArt, nil)
-
-	m.drawMapPicker(dst, r, mx, my)
-
-	labels := [...]string{"GIOCA", "IMPARA A GIOCARE", "BOSS RUSH", "SFIDE & SKIN", "OPZIONI", "COMANDI", "ESCI"}
-	accents := [...]color.RGBA{menuTeal, menuGold, menuCoral, guideLilac, {}, guideSky, {}}
-	count := len(labels)
-	if m.isWasm {
-		count--
+	var op ebiten.DrawImageOptions
+	op.GeoM.Translate(-6, -9)
+	dst.DrawImage(m.titleArt, &op)
+	if title := save.Profile.SelectedTitle; title != "" {
+		menuChip(dst, r, fitText(title, 176), 351, 12, 190, menuGold)
 	}
-	for i, label := range labels[:count] {
-		rect := titleButtonRect(i)
-		style := m.buttonStyle(i, rect, mx, my)
-		style.accent = accents[i]
-		style.primary, style.large = i == 0, i == 0
-		if i == 0 && !m.titleMapPlayable() {
-			style.locked = true
-			label = "MAPPA BLOCCATA"
-			if m.mapIndex == titleMapComingSoon {
-				label = "MAPPE IN ARRIVO"
-			}
-		}
-		if i == 2 {
-			unlocked := save.Profile.IsBossRushUnlocked()
-			style.locked = !unlocked || !m.titleMapPlayable()
-			if !unlocked {
-				label = "BOSS RUSH / BATTI 6 BOSS"
-			}
-		}
-		drawMenuButton(dst, r, rect, label, style)
+	card := mapCards[m.line]
+	b := linePanel
+	edge := card.accent
+	if m.usingPointer && b.Contains(mx, my) {
+		edge = menuCream
 	}
-
-	fill(dst, 0, 330, 640, 30, menuInk)
-	fill(dst, 36, 331, 570, 1, menuRule)
+	render.DrawPixelFrame(dst, b, menuPanel, edge)
+	fill(dst, b.X+3, b.Y+3, b.W-6, 23, render.PremulColor(card.accent, 35))
+	drawBusPictogram(dst, 43, 153, card.accent)
+	r.DrawTextColored(dst, fmt.Sprintf("LINEA %02d", m.line+1), 65, 151, card.accent)
+	r.DrawTextColored(dst, "CAMBIA", 230, 151, menuCream)
+	menuChevron(dst, 276, 156, menuCream)
+	r.DrawScaledText(dst, card.name, 42, 170, 2, menuCream, menuInk)
+	r.DrawTextColored(dst, card.headline, 43, 201, card.accent)
+	if !m.isWasm {
+		box := titleButtonRect(homeExit)
+		drawMenuButton(dst, r, box, "ESCI", m.buttonStyle(homeExit, box, mx, my))
+		m.icon(dst, homeExit, box.X+12, box.Y+12, .5)
+	}
+	fill(dst, 0, 239, 640, 121, menuInk)
+	fill(dst, 0, 239, 640, 2, menuRule)
+	unlocked := save.Profile.IsBossRushUnlocked()
+	for i, label := range homeLabels[:homeExit] {
+		m.tile(dst, r, titleButtonRect(i), i, label, m.SelectedIdx == i, i == homeBoss && !unlocked)
+	}
+	focus := m.SelectedIdx
+	hints := [...]string{"Parti per " + card.name, "Scegli una linea", "Impara e fai pratica", "Sfide, costumi e livree", "Affronta i sei boss", "Audio, video e velocità", "Configura i tasti", "Chiudi il gioco"}
+	if unlocked {
+		rec := save.Profile.Records[game.RushID]
+		hints[homeBoss] = fmt.Sprintf("Record %d   Vittorie %d", rec.Score, rec.Wins)
+	}
+	if !unlocked {
+		hints[homeBoss] = "Sblocca battendo tutti e 6 i boss"
+	}
+	key := "INVIO"
+	if r.PadActive {
+		key = "A"
+	}
+	r.DrawKeycap(dst, key, 16, 331, 40, 19, menuSurface, homeTints[focus], false)
+	r.DrawTextColored(dst, hints[focus], 64, 333, menuCream)
+	count := 0
 	all := meta.AllChallenges()
-	unlocked := 0
 	for _, ch := range all {
 		if save.Profile.UnlockedChallenges[ch.ID] {
-			unlocked++
+			count++
 		}
 	}
-	stats := fmt.Sprintf("RECORD %d   RUN %d   SFIDE %d/%d", save.Profile.BestScore, save.Profile.TotalRuns, unlocked, len(all))
-	r.DrawTextColored(dst, stats, 36, 337, menuGold)
-	if save.Profile.SelectedTitle != "" {
-		titleX := 52 + render.TextPixelWidth(stats, 1)
-		r.DrawTextColored(dst, fitText(save.Profile.SelectedTitle, 470-titleX), titleX, 337, menuTeal)
-	}
-	const cue = "W/S MENU   A/D MAPPE"
-	r.DrawTextColored(dst, cue, 606-render.TextPixelWidth(cue, 1), 337, menuMuted)
+	stats := fmt.Sprintf("RECORD %d   CORSE %d   SFIDE %d/%d", save.Profile.BestScore, save.Profile.TotalRuns, count, len(all))
+	r.DrawTextColored(dst, stats, 624-render.TextPixelWidth(stats, 1), 333, menuGold)
 }
 
 func drawTitleArt(dst *ebiten.Image, r *render.Renderer) {
 	fill(dst, 36, 36, 15, 3, menuCoral)
 	fill(dst, 53, 36, 8, 3, menuTeal)
-	r.DrawTextColored(dst, "ARCADE DI QUARTIERE", 68, 30, menuMuted)
+	r.DrawTextColored(dst, "LINEE 01 + 02   /   ARCADE", 68, 30, menuMuted)
 	drawPixelLettering(dst, titleLettering[:], 40, 61, 6, color.RGBA{162, 75, 111, 255})
 	drawPixelLettering(dst, titleLettering[:], 36, 55, 6, menuCream)
 	fill(dst, 36, 110, 260, 27, menuCoral)

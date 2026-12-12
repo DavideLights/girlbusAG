@@ -171,8 +171,8 @@ func TestSynthReaderDynamicBPM(t *testing.T) {
 }
 
 func TestSFXBankBuffers(t *testing.T) {
-	if sfxCount != 27 {
-		t.Fatalf("expected 27 SFXID values, got %d", sfxCount)
+	if sfxCount != 37 {
+		t.Fatalf("expected 37 SFXID values, got %d", sfxCount)
 	}
 
 	bank := buildSFXBank()
@@ -255,5 +255,30 @@ func TestSynthReaderFeverZeroAllocationsAndBPM(t *testing.T) {
 	bpm := e.CurrentBPM()
 	if bpm < 108.0 || bpm > 138.0 {
 		t.Fatalf("unexpected CurrentBPM = %v, want within [108, 138]", bpm)
+	}
+}
+
+func TestBoardingChimeAndHorn(t *testing.T) {
+	bank := buildSFXBank()
+	// Check the actual PCM mix window used by the simultaneous game events.
+	horn := decodeLeftChannel(bank[SFXBusHorn])
+	for _, sample := range horn[:SampleRate*60/1000] {
+		if sample != 0 {
+			t.Fatal("horn masks the first 60ms of the last step")
+		}
+	}
+	previous := 0
+	for id := SFXComboStep1; id <= SFXComboStep4; id++ {
+		pcm := decodeLeftChannel(bank[id])
+		cycles := 0
+		for i := 1; i < SampleRate*60/1000; i++ {
+			if pcm[i] > 0 && pcm[i-1] <= 0 {
+				cycles++
+			}
+		}
+		if cycles <= previous {
+			t.Fatalf("nonascending step %d: %d cycles", id, cycles)
+		}
+		previous = cycles
 	}
 }
